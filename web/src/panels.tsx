@@ -314,6 +314,7 @@ function PostYoutube({ ed }: { ed: Ed }) {
   const job = ed.jobs.find((j) => j.short_id === s.id && j.kind === "publish");
   const running = job && (job.status === "queued" || job.status === "running");
   const done = s.published?.youtube;
+  useEffect(() => { if (job?.status === "error") refresh(); }, [job?.status]); // a lapsed sign-in disconnects
   if (!yt) return null;
   const post = async () => {
     setErr(null);
@@ -344,11 +345,11 @@ function PostYoutube({ ed }: { ed: Ed }) {
             title={!s.rendered ? "Render the short first" : undefined}>
             {running ? `Uploading… ${Math.round((job!.progress ?? 0) * 100)}%` : when ? "Schedule on YouTube" : "Post to YouTube"}
           </button>
-          {job?.status === "error" && <p className="small err-text">{job.message}</p>}
-          {err && <p className="small err-text">{err}</p>}
           {done && <p className="small">Posted{done.publish_at ? `, goes public ${new Date(done.publish_at * 1000).toLocaleString()}` : ` (${done.privacy})`}: <a href={done.url} target="_blank" rel="noreferrer">{done.url}</a></p>}
         </>
       )}
+      {job?.status === "error" && <p className="small err-text">{job.message}</p>}
+      {err && <p className="small err-text">{err}</p>}
     </div>
   );
 }

@@ -189,7 +189,10 @@ light CPU setting is used, and the render log says which. To run in the foregrou
   type **Desktop app**, and put `GOOGLE_CLIENT_ID=` and `GOOGLE_CLIENT_SECRET=`
   in `.env.local`. Restart, then **Connect YouTube channel** under Export
   signs in on Google's own page. The token stays in `data/accounts/` on this
-  computer. Until Google verifies your app, uploads from an unverified app may
+  computer. While the consent screen is in **Testing**, Google ends the
+  sign-in after 7 days and you connect again; under **Audience**, **Publish
+  app** (to production, no verification needed for your own channel) makes it
+  last. Until Google verifies your app, uploads from an unverified app may
   be locked to private. TikTok and Instagram need an app reviewed by them (and
   Instagram a public video URL), so they aren't built in yet.
 - **Translation** (optional): **Translate to English** (or to Arabic, for an

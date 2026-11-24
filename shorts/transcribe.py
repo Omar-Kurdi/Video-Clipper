@@ -106,6 +106,74 @@ def split_long(words: list[dict], segs: list[dict]) -> list[dict]:
     return out
 
 
+SQUEEZED = 0.03  # seconds: a word shorter than this got no time of its own
+WORD_ROOM = 0.12  # seconds a squeezed word should get at least, borrowing from the words before it
+
+
+def fit_times(data: dict) -> dict:
+    """Make each sentence's times those of its words. Words re-timed after the
+    sentences were made (by the tashkeel reader, a Quran or hadith text, an
+    edit) could end after their sentence did, so playing the sentence cut its
+    last words off. And words Whisper squeezed to no time at all (often the
+    last ones of a sentence, where it missed a word) share time with the words
+    before them, up to where the next sentence starts; words timed backwards
+    get the time between their neighbours. Safe to run again."""
+    from .sources import norm
+
+    words, segs = data["words"], data["segments"]
+
+    def spread(group: list[dict], s0: float, s1: float) -> None:  # by length
+        total = sum(len(norm(w["w"])) + 1 for w in group) or 1
+        t = s0
+        for w in group:
+            dur = (s1 - s0) * (len(norm(w["w"])) + 1) / total
+            w["s"], w["e"] = round(t, 3), round(t + dur, 3)
+            t += dur
+
+    # words timed backwards (end before start, from a garbled stretch of Whisper's): between their neighbours
+    i = 0
+    while i < len(words):
+        if words[i]["e"] >= words[i]["s"]:
+            i += 1
+            continue
+        j = i
+        while j < len(words) and words[j]["e"] < words[j]["s"]:
+            j += 1
+        s0 = words[i - 1]["e"] if i else min(w["e"] for w in words[i:j])
+        s1 = words[j]["s"] if j < len(words) else max(w["s"] for w in words[i:j])
+        if s1 > s0:
+            spread(words[i:j], s0, s1)
+        i = j
+    for k, g in enumerate(segs):
+        ws = words[g["w0"]:g["w1"]]
+        if not ws:
+            continue
+        limit = next((words[h["w0"]]["s"] for h in segs[k + 1:] if h["w1"] > h["w0"]), None)
+        i = 0
+        while i < len(ws):
+            if ws[i]["e"] - ws[i]["s"] >= SQUEEZED:
+                i += 1
+                continue
+            j = i
+            while j < len(ws) and ws[j]["e"] - ws[j]["s"] < SQUEEZED:
+                j += 1
+            right = j < len(ws)
+            for left in range(1 if i else 0, min(i, 3) + 1):  # borrow from up to 3 words before, as needed
+                group = ws[i - left:j + (1 if right else 0)]
+                s0 = group[0]["s"]
+                s1 = group[-1]["e"] if right else max(group[-1]["e"], s0 + 0.25 * len(group))
+                if not right and limit is not None:
+                    s1 = max(group[-1]["e"], min(s1, limit))
+                if (s1 - s0) / len(group) >= WORD_ROOM:
+                    break
+            if s1 - s0 >= SQUEEZED * len(group):
+                spread(group, s0, s1)
+            i = j
+        g["s"], g["e"] = ws[0]["s"], max(w["e"] for w in ws)
+    data["times_fitted"] = True
+    return data
+
+
 # ---------- speech Whisper skipped ----------
 # With its voice filter on, Whisper sometimes ends a 30 s window early and
 # writes nothing for the rest of it (a lecture's opening after a recited
@@ -240,7 +308,7 @@ def _save_merged(video: Path, data: dict, new: list[list[dict]], drop: set[int])
 
     words, segs, where = _merge(data["words"], data["segments"], new, drop)
     data.update(words=words, segments=segs)
-    data = annotate(data)
+    data = fit_times(annotate(data))
     words_path(video).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     _write_text(video, data)
     remap_translations(video, data, where)
@@ -386,7 +454,7 @@ def transcribe(video: Path, model: str = "large-v3", language: str | None = "ar"
             tk.release()
     from .sources import annotate
 
-    data = annotate(data)
+    data = fit_times(annotate(data))
     out = words_path(video)
     out.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     for old in video.parent.glob(f"{video.stem}.translation.*.json"):  # made from the previous text

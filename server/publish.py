@@ -100,8 +100,16 @@ def _access_token() -> str:
     cid, secret = _client() or (None, None)
     if not cid:
         raise PublishError("set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env.local first")
-    tok = _post(TOKEN, {"refresh_token": json.loads(p.read_text())["refresh_token"], "client_id": cid,
-                        "client_secret": secret, "grant_type": "refresh_token"})
+    try:
+        tok = _post(TOKEN, {"refresh_token": json.loads(p.read_text())["refresh_token"], "client_id": cid,
+                            "client_secret": secret, "grant_type": "refresh_token"})
+    except PublishError as e:
+        if "invalid_grant" not in str(e):
+            raise
+        # expired (Google ends sign-ins after 7 days while the app is in Testing) or access removed
+        p.unlink(missing_ok=True)
+        raise PublishError("your YouTube sign-in has expired or was removed; connect your channel again "
+                           "(it lasts 7 days while your Google app is in Testing: see the README)") from e
     return tok["access_token"]
 
 

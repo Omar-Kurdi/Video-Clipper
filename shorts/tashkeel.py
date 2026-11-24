@@ -286,8 +286,8 @@ def align(asr: list[dict], text: str, edges: bool = False) -> list[dict]:
                 out.append({"w": new[j0 + k], "s": w["s"], "e": w["e"], "asr": w["w"], "src": i0 + k})
             continue
         # different counts: share the time span of the Whisper words by letter count
-        if i0 < i1:
-            s0, s1 = asr[i0]["s"], asr[i1 - 1]["e"]
+        if i0 < i1:  # Whisper's times can run backwards in a garbled stretch: take the span they cover
+            s0, s1 = min(w["s"] for w in asr[i0:i1]), max(w["e"] for w in asr[i0:i1])
         else:  # inserted words: the gap between neighbours
             s0 = asr[i0 - 1]["e"] if i0 > 0 else asr[0]["s"]
             s1 = asr[i0]["s"] if i0 < len(asr) else s0 + 0.3

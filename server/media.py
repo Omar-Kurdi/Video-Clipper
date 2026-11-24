@@ -337,7 +337,7 @@ def edit_segment(lid: str, k: int, text: str | None) -> dict:
                 t += dur
         seg["edited"] = True
     splice(data, k, seg["w0"], seg["w1"], new)
-    words_path(store.source_path(lid)).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _save(store.source_path(lid), data)
     return data
 
 
@@ -405,7 +405,7 @@ def edit_words(lid: str, i0: int, i1: int, text: str) -> dict:
     for k in touched:
         segs[k].setdefault("orig", before[k])
         segs[k]["edited"] = True
-    words_path(store.source_path(lid)).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _save(store.source_path(lid), data)
     return data
 
 
@@ -416,7 +416,7 @@ def edit_word(lid: str, i: int, text: str | None) -> dict:
     if data is None:
         raise KeyError("transcript")
     replace_word(data, i, text)
-    words_path(store.source_path(lid)).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _save(store.source_path(lid), data)
     return data
 
 
@@ -426,7 +426,7 @@ def missing_word(lid: str, i: int, add: bool) -> dict:
     if data is None:
         raise KeyError("transcript")
     add_missing(data, i, add)
-    words_path(store.source_path(lid)).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _save(store.source_path(lid), data)
     return data
 
 
@@ -458,8 +458,17 @@ def transcript(lid: str) -> dict | None:
         if not data.get("title"):
             data["title"] = store.get_lecture(lid).get("title")
         data = annotate(data)
-        words_path(src).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        data["times_fitted"] = False
+    if not data.get("times_fitted"):  # made before sentences were fitted to their words' times: once
+        _save(src, data)
     return data
+
+
+def _save(src: Path, data: dict) -> None:
+    """Write the transcript, each sentence's times fitted to its words'."""
+    from shorts.transcribe import fit_times
+
+    words_path(src).write_text(json.dumps(fit_times(data), ensure_ascii=False), encoding="utf-8")
 
 
 def proofread(lid: str, report=None) -> dict:
@@ -475,7 +484,7 @@ def proofread(lid: str, report=None) -> dict:
     from shorts.sources import annotate
 
     data = annotate(data)  # a repaired word can complete a verse or a hadith
-    words_path(src).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _save(src, data)
     return {"suggestions": len(sug), "changed": changed, "skipped": skipped}
 
 
