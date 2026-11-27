@@ -1068,6 +1068,12 @@ function TranscriptInfo({ ed }: { ed: Ed }) {
             Transcribe {Math.round(tr.holes.reduce((n, [a, b]) => n + b - a, 0))} s of skipped speech
           </button>)}
       {ed.fillFailed && !ed.fillJob && <span className="small err-text" title={ed.fillFailed.message}>Couldn't transcribe the skipped speech: {ed.fillFailed.message.slice(0, 80)}</span>}
+      {ed.retimeJob ? <span className="small" role="status">Hearing garbled stretches again… {Math.round(ed.retimeJob.progress * 100)}%</span>
+        : ed.retimeLast?.status === "done" ? <span className="muted small" title={String((ed.retimeLast.result as { log?: string } | null)?.log ?? "")}>· Word times heard again: {String((ed.retimeLast.result as { changed?: number } | null)?.changed ?? 0)} word(s) moved (list in data/exports)</span>
+        : !ed.transcribeJob && !tr.retimed && (
+          <button type="button" className="btn small" title="Where Whisper garbled a stretch, its words were spread over the wrong time and captions show text that isn't being said. This finds those stretches, hears them again and moves each word to when it's said. The text doesn't change; your caption splits follow their words."
+            onClick={() => ed.retime()}>Fix garbled word times</button>)}
+      {ed.retimeLast?.status === "error" && !ed.retimeJob && <span className="small err-text" role="alert">Couldn't fix the word times: {ed.retimeLast.message}</span>}
       {tr.proofread && !ed.proofreadJob && <span className="muted small">· Proofread by Gemini, {tr.proofread.changed} word{tr.proofread.changed === 1 ? "" : "s"} changed
         {tr.proofread.skipped ? `; ${tr.proofread.skipped} part${tr.proofread.skipped === 1 ? "" : "s"} Gemini didn't answer in time` : ""}</span>}
       {ed.proofreadJob ? (

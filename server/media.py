@@ -306,9 +306,11 @@ def playback_path(lid: str) -> Path:
 def edit_segment(lid: str, k: int, text: str | None) -> dict:
     """Replace the text of sentence k (None = revert to what was recognised).
 
-    Timings are kept: with the same number of words each keeps its own; if the
-    edit adds or removes words, the sentence's time span is shared out by
-    word length. The recognised words are kept so the edit can be undone.
+    Timings are kept: words that stay keep their own, as in edit_words (only
+    the changed words share the time of the ones they replace). Sharing the
+    whole sentence's time out by length instead lost every word's heard time
+    whenever an edit changed the word count. The recognised words are kept so
+    the edit can be undone.
     """
     data = transcript(lid)
     if data is None:
@@ -316,6 +318,8 @@ def edit_segment(lid: str, k: int, text: str | None) -> dict:
     segs, words = data["segments"], data["words"]
     seg = segs[k]
     old = words[seg["w0"]:seg["w1"]]
+    if text is not None and len(text.split()) != len(old) and text.split():
+        return edit_words(lid, seg["w0"], seg["w1"], text)
     if text is None:
         new = seg.pop("orig", old)
         seg.pop("edited", None)
@@ -469,6 +473,41 @@ def _save(src: Path, data: dict) -> None:
     from shorts.transcribe import fit_times
 
     words_path(src).write_text(json.dumps(fit_times(data), ensure_ascii=False), encoding="utf-8")
+
+
+def retime(lid: str, on_progress=None) -> dict:
+    """Word times heard again where the first listening garbled them (see
+    shorts.retime), saved; the transcript as it was is kept once in
+    source.words.before-retime.json. The shorts' caption splits and joins name
+    words by their start, so those follow the words they named."""
+    from shorts.retime import retime as hear_again
+
+    src = store.source_path(lid)
+    data = transcript(lid)
+    if data is None:
+        raise KeyError("transcript")
+    backup = src.with_name(src.stem + ".words.before-retime.json")
+    if not backup.exists():
+        backup.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = hear_again(src, data, on_progress=on_progress)
+    moved = {round(o_s, 2): round(n_s, 2) for _, o_s, _, n_s, _ in res["changed"]}
+    res["edits_moved"] = []
+    for s in store.list_shorts(lid) if moved else []:
+        ed = s.get("caption_edits")
+        if not ed:
+            continue
+        follow = lambda t: moved.get(round(float(t), 2), t)  # noqa: E731
+        new = {"starts": [follow(t) for t in ed.get("starts", [])],
+               "joins": [follow(t) for t in ed.get("joins", [])],
+               "times": {str(follow(k)): v for k, v in (ed.get("times") or {}).items()}}
+        if new != {k: ed.get(k, [] if k != "times" else {}) for k in new}:
+            res["edits_moved"].append({"short": s["id"], "name": s.get("name"),
+                                       "keys": sorted({(t, follow(t)) for t in ed.get("starts", []) + ed.get("joins", [])
+                                                       if follow(t) != t})})
+            s["caption_edits"] = new
+            store.save_short(s)
+    _save(src, data)
+    return res
 
 
 def proofread(lid: str, report=None) -> dict:

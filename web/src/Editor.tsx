@@ -50,6 +50,9 @@ export interface Ed {
   proofreadJob: Job | null;
   proofreadFailed: Job | null;
   fillHoles: () => Promise<void>;
+  retime: () => Promise<void>;
+  retimeJob: Job | null;
+  retimeLast: Job | null;  // the last re-timing (done or failed)
   fillJob: Job | null;
   fillFailed: Job | null;
   translateJob: Job | null;
@@ -194,6 +197,13 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
           if (j.kind === "transcribe") { loadTranscript(); api.lecture(lectureId).then(setLecture); }
           if (j.kind === "translate") loadTranslation();
           if (j.kind === "proofread") loadTranscript();
+          if (j.kind === "retime" || j.kind === "transcribe") {  // caption splits and joins followed their words
+            loadTranscript();
+            api.shorts(lectureId).then((list) => setShorts((cur) => cur.map((c) => {
+              const fresh = list.find((l) => l.id === c.id);
+              return fresh ? { ...c, caption_edits: fresh.caption_edits } : c;
+            })));
+          }
           if (j.kind === "fill") { loadTranscript(); loadTranslation(); }
           if (j.kind === "cameras") { loadCameras(); setFramingVersion((v) => v + 1); }
           if (j.kind === "publish") {
@@ -350,6 +360,9 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
       proofread: async () => { await api.proofread(lectureId).catch((e) => setError(e.message)); pollJobs(); },
       proofreadJob: jobs.find((j) => j.kind === "proofread" && (j.status === "queued" || j.status === "running")) ?? null,
       proofreadFailed: jobs.find((j) => j.kind === "proofread")?.status === "error" ? jobs.find((j) => j.kind === "proofread")! : null,
+      retime: async () => { await api.retime(lectureId).catch((e) => setError(e.message)); pollJobs(); },
+      retimeJob: jobs.find((j) => j.kind === "retime" && (j.status === "queued" || j.status === "running")) ?? null,
+      retimeLast: jobs.find((j) => j.kind === "retime" && (j.status === "done" || j.status === "error")) ?? null,
       fillHoles: async () => { await api.fillHoles(lectureId).catch((e) => setError(e.message)); pollJobs(); },
       fillJob: jobs.find((j) => j.kind === "fill" && (j.status === "queued" || j.status === "running")) ?? null,
       fillFailed: jobs.find((j) => j.kind === "fill")?.status === "error" ? jobs.find((j) => j.kind === "fill")! : null,
@@ -396,8 +409,10 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
         if (!current) return;
         remember(`captions:${Date.now()}`);
         setShorts((l) => l.map((s) => (s.id === current.id ? { ...s, caption_edits: e } : s)));
-        await api.setCaptionEdits(lectureId, current.id, e).catch((err) => setError(err.message));
-        setCaptionsVersion((v) => v + 1);
+        const c = await api.setCaptionEdits(lectureId, current.id, e).catch((err) => { setError(err.message); return null; });
+        // the answer is the new caption list; ask again only if settings not yet saved change it
+        if (c && !dirty.current.has(current.id)) setCaptions(c);
+        else setCaptionsVersion((v) => v + 1);
       },
       editCaptionText: async (i0, i1, text) => {
         const t = await api.editWords(lectureId, i0, i1, text).catch((e) => { setError(e.message); return null; });

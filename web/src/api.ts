@@ -2,7 +2,7 @@ export type Range = [number, number];
 
 export interface Job {
   id: string;
-  kind: "download" | "analyze" | "transcribe" | "translate" | "proofread" | "fill" | "render" | "cameras" | "publish";
+  kind: "download" | "analyze" | "transcribe" | "translate" | "proofread" | "fill" | "render" | "cameras" | "publish" | "retime";
   status: "queued" | "running" | "done" | "error";
   progress: number;
   stage: string;
@@ -13,6 +13,7 @@ export interface Job {
   created: number;
   started?: number;  // seconds (server clock), once it runs
   until?: number | null;  // when what the message says ends (a wait, a time limit): for a countdown
+  result?: unknown;  // what the job returned
 }
 
 export interface Lecture {
@@ -149,7 +150,8 @@ export interface Transcript {
   segments: { s: number; e: number; w0: number; w1: number; edited?: boolean }[];
   sources?: Source[];
   engine?: "whisper" | "tashkeel";
-  proofread?: { model: string | null; changed: number; skipped?: number };  // set once Gemini has proofread it (skipped: parts it didn't answer)
+  proofread?: { model: string | null; changed: number; skipped?: number };
+  retimed?: boolean;  // garbled stretches heard again for their word times  // set once Gemini has proofread it (skipped: parts it didn't answer)
   holes?: [number, number][];  // detected speech with no words (Whisper skipped it); seconds
 }
 
@@ -218,6 +220,7 @@ export const api = {
     req<Transcript>(`/api/lectures/${id}/transcript/segments/${k}`, json({ text }, "PUT")),
   features: () => req<{ gemini: boolean; local_model: string | null; writer: boolean }>("/api/features"),
   proofread: (id: string) => req<Job>(`/api/lectures/${id}/proofread`, { method: "POST" }),
+  retime: (id: string) => req<Job>(`/api/lectures/${id}/retime`, { method: "POST" }),
   fillHoles: (id: string) => req<Job>(`/api/lectures/${id}/transcript/fill`, { method: "POST" }),
   describeShort: (id: string, sid: string) => req<Short>(`/api/lectures/${id}/shorts/${sid}/describe`, { method: "POST" }),
   youtube: () => req<{ configured: boolean; connected: boolean; channel: string | null }>("/api/publish/youtube"),

@@ -40,10 +40,16 @@ class VideoInfo:
 
 
 def probe(path: Path) -> VideoInfo:
+    st = Path(path).stat()
+    return _probe(str(path), st.st_mtime_ns, st.st_size)
+
+
+@lru_cache(maxsize=64)  # the same file again (the editor asks often): no new ffprobe
+def _probe(path: str, _mtime: int, _size: int) -> VideoInfo:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=width,height,avg_frame_rate:format=duration",
-         "-of", "json", str(path)],
+         "-of", "json", path],
         check=True, capture_output=True, text=True).stdout
     d = json.loads(out)
     st = d["streams"][0]

@@ -57,13 +57,19 @@ def _snap_to_words(start: float, end: float, words: list[dict],
 
 
 def speech_spans(video: Path, start: float, end: float, cs: CutSettings) -> list[tuple[float, float]]:
+    st = Path(video).stat()
+    return list(_speech_spans(str(video), st.st_mtime_ns, round(start, 3), round(end, 3), int(cs.min_gap * 1000)))
+
+
+@lru_cache(maxsize=512)  # each caption edit re-plans the short: the same stretches, heard once
+def _speech_spans(video: str, _mtime: int, start: float, end: float, min_gap_ms: int) -> tuple:
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-    audio = _range_audio(video, start, end - start)
+    audio = _range_audio(Path(video), start, end - start)
     opts = VadOptions(threshold=0.5, min_speech_duration_ms=120,
-                      min_silence_duration_ms=int(cs.min_gap * 1000), speech_pad_ms=0)
-    return [(start + t["start"] / SR, start + t["end"] / SR)
-            for t in get_speech_timestamps(audio, opts)]
+                      min_silence_duration_ms=min_gap_ms, speech_pad_ms=0)
+    return tuple((start + t["start"] / SR, start + t["end"] / SR)
+                 for t in get_speech_timestamps(audio, opts))
 
 
 def plan_range(video: Path, start: float, end: float, words: list[dict],

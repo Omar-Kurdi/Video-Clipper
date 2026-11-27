@@ -408,6 +408,11 @@ def lecture_transcribe(lid: str, engine: str = "tashkeel"):
             store.update_lecture(lid, transcript="none")
             raise
         store.update_lecture(lid, transcript="ready")
+        report(stage="re-timing garbled stretches")
+        try:  # a stretch Whisper garbled gets the times it's heard at
+            _retime(lid)
+        except Exception as e:  # noqa: BLE001 — the transcript is usable without it
+            print("re-timing failed:", e, flush=True)
     return jobs.submit("transcribe", run, lecture_id=lid)
 
 
@@ -459,6 +464,69 @@ def lecture_proofread(lid: str):
         report(stage="proofreading")
         return media.proofread(lid, lambda f, m="", until=None: report(progress=f, message=m, until=until))
     return jobs.submit("proofread", run, lane="io", lecture_id=lid)
+
+
+@app.post("/api/lectures/{lid}/retime")
+def lecture_retime(lid: str):
+    running = jobs.active(lecture_id=lid, kind="retime")
+    if running:
+        return running
+    if media.transcript(lid) is None:
+        raise HTTPException(400, "transcribe the video first")
+
+    def run(report):
+        report(stage="hearing the garbled stretches again")
+        return _retime(lid, lambda f: report(progress=f))
+    return jobs.submit("retime", run, lecture_id=lid)
+
+
+def _retime(lid: str, on_progress=None) -> dict:
+    """media.retime, and a list of every word it moved (data/exports/), with
+    where the word is in each short, so the changes can be checked."""
+    from shorts.captions import to_output
+    from shorts.pipeline import fit, plan_short
+    from shorts.util import fmt_time
+
+    src = store.source_path(lid)
+    before = media.transcript(lid)
+    old_words = [dict(w) for w in before["words"]]
+    res = media.retime(lid, on_progress)
+    data = media.transcript(lid)
+    segs, words = data["segments"], data["words"]
+    seg_of = {i: k for k, g in enumerate(segs) for i in range(g["w0"], g["w1"])}
+    meta = store.get_lecture(lid)
+    where = []  # (short name, lecture time -> short time)
+    for s in store.list_shorts(lid):
+        if not s.get("ranges"):
+            continue
+        try:
+            o, _ = fit(src, _options(meta, s), words)
+            info, psegs, _ = plan_short(src, o, words)
+        except Exception:  # noqa: BLE001 — a short that can't be planned just isn't located
+            continue
+        where.append((s.get("name") or s["id"], o.ranges,
+                      lambda t, o=o, info=info, psegs=psegs: to_output(t, psegs, info.fps, o.transition_frames) / (o.speed or 1)))
+    lines = [f"# Word times heard again: {meta.get('title') or lid}", "",
+             f"{time.strftime('%Y-%m-%d %H:%M')}. {len(res['changed'])} word(s) re-timed from the audio, "
+             f"in {res['checked']} stretch(es) whose times looked garbled; text unchanged. "
+             f"The transcript before is in data/lectures/{lid}/source.words.before-retime.json (the first time only).", ""]
+    if res["changed"]:
+        lines += ["| sentence | word | before (lecture) | after (lecture) | in shorts (after) |", "|---|---|---|---|---|"]
+        for i, o_s, o_e, n_s, n_e in res["changed"]:
+            at = [f"{name} {fmt_time(f(n_s))}" for name, rng, f in where if any(a <= n_s <= b for a, b in rng)]
+            lines.append(f"| {seg_of.get(i, -1) + 1} | {words[i]['w']} | {fmt_time(o_s)}–{fmt_time(o_e)} "
+                         f"| {fmt_time(n_s)}–{fmt_time(n_e)} | {', '.join(at)} |")
+    if res["skipped"]:
+        lines += ["", "Heard too unclearly to re-time (left as they were):", ""]
+        lines += [f"- sentence {seg_of.get(a, -1) + 1} at {fmt_time(old_words[a]['s'])}: "
+                  + " ".join(w["w"] for w in old_words[a:b]) for a, b in res["skipped"]]
+    if res["edits_moved"]:
+        lines += ["", "Caption splits and joins that followed their words:", ""]
+        lines += [f"- {e['name']}: " + ", ".join(f"{a} → {b}" for a, b in e["keys"]) for e in res["edits_moved"]]
+    out = store.DATA / "exports" / f"word-times-{lid}-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"changed": len(res["changed"]), "skipped": len(res["skipped"]), "log": str(out)}
 
 
 def _gemini(fn):
