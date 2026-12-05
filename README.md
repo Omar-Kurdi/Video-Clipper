@@ -7,6 +7,8 @@ optical-flow "morph" cuts, a crop that holds the main speaker on every camera
 captions (right-to-left for Arabic) and an optional name plate. Arabic talks
 also get Quran and hadith quotations recognised and corrected.
 
+**Try it:** under testing at **[video.furqanlabs.com](https://video.furqanlabs.com)** (sign-in needed for now); feedback is appreciated on **hello@furqanlabs.com**. Part of [FurqanLabs](https://furqanlabs.com).
+
 ![The whole first-visit page: the welcome and the field for a video, the empty library, what sets the shorts apart, the four steps, and the editor's four parts](docs/screenshots/landing.png)
 
 ![The editor on an Arabic lecture: the transcript, the video with its 9:16 frame, the preview of the short with its Arabic caption and the English under it, and the caption text beside it, over the timeline](docs/screenshots/editor.png)
