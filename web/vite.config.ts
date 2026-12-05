@@ -4,4 +4,10 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   server: { proxy: { "/api": "http://127.0.0.1:8000" } },
+  // two pages: the public welcome at /, and the app at /studio/ (behind the sign-in)
+  build: {
+    rollupOptions: {
+      input: { welcome: "index.html", studio: "studio/index.html" },
+    },
+  },
 });

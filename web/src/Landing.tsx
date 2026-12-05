@@ -243,11 +243,12 @@ export function Landing() {
   );
 }
 
-/** Three promises under the import field. */
-function Trust() {
+/** Three promises under the import field. `where`: the first one, which the
+ * hosted welcome page words differently from the app on your own computer. */
+export function Trust({ where = "Runs on your computer" }: { where?: string }) {
   return (
     <ul className="trust">
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>Runs on your computer</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>{where}</li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18M18 3v18M6 12h12" /></svg>Frame-exact cuts</li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7a3 3 0 013 3v12a2 2 0 00-2-2H4zM20 5h-6" /><path d="M14 8a3 3 0 013-3h3v13h-6" /></svg>Quran- and hadith-aware</li>
     </ul>
@@ -256,7 +257,7 @@ function Trust() {
 
 /** The hero's picture: a wide shot of two people talking, the 9:16 window on
  * the one speaking, and the vertical short it becomes. Drawn, so it needs no footage. */
-function HeroArt() {
+export function HeroArt() {
   const person = (x: number, shirt: string, talking: boolean) => (
     <g>
       <ellipse cx={x} cy={262} rx={62} ry={84} fill={shirt} />
@@ -321,7 +322,7 @@ function ShortsGallery({ lectures, shorts, open }: {
 }
 
 /** What it does differently, and the four steps. */
-function HowItWorks() {
+export function HowItWorks() {
   return (
     <section className="how" aria-labelledby="how-h">
       <span className="eyebrow">The difference</span>

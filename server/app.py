@@ -959,10 +959,16 @@ def save_style(body: StyleIn):
 if WEB.exists():
     app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
 
+    @app.get("/studio")
+    def studio_slash():
+        return RedirectResponse("/studio/")
+
     @app.get("/{path:path}")
     def spa(path: str):
         f = WEB / path
         if path and f.is_file() and WEB in f.resolve().parents:
             return FileResponse(f)
-        # never cache the page itself, so a rebuilt frontend shows up on reload
-        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
+        # the app is at /studio/; everything else gets the public welcome page.
+        # Never cache the pages themselves, so a rebuilt frontend shows up on reload
+        page = "studio/index.html" if path.startswith("studio/") else "index.html"
+        return FileResponse(WEB / page, headers={"Cache-Control": "no-cache"})
