@@ -11,11 +11,11 @@ also get Quran and hadith quotations recognised and corrected.
 
 ![The whole first-visit page: the welcome and the field for a video, the empty library, what sets the shorts apart, the four steps, and the editor's four parts](docs/screenshots/landing.png)
 
-![The editor on an Arabic lecture: the transcript, the video with its 9:16 frame, the preview of the short with its Arabic caption and the English under it, and the caption text beside it, over the timeline](docs/screenshots/editor.png)
+![The editor on an Arabic lecture: the transcript, the video with its 9:16 frame, the preview of the short with its Arabic caption, and the caption text beside it, over the timeline](docs/screenshots/editor.png)
 
 ![The editor in use: the cut played in the preview, the transcript and the settings folded away and brought back, a caption opened](docs/screenshots/editor.gif)
 
-![The editor on an English talk by another speaker, with the caption look settings (captions as spoken, your own style picked) and the TikTok safe area shown on the preview](docs/screenshots/editor-ar.png)
+![The editor on another Arabic talk, with the caption look settings (captions as spoken, your own style picked) and the TikTok safe area shown on the preview](docs/screenshots/editor-ar.png)
 
 Needs `ffmpeg` (NVENC is used when available), Pillow built with raqm and
 Node 18+ for the web app. `./install.sh` installs the Python packages: with

@@ -37,7 +37,7 @@ async function open(base, store = {}, video = false) {
   }, { ...store, ...(video ? { __pointer: "1" } : {}) });
   const page = await ctx.newPage();
   page.on("console", (m) => { if (m.type() === "error" && !/404/.test(m.text())) console.error("console:", m.text().slice(0, 160)); });
-  return { ctx, page, go: (hash) => page.goto(`${base}/${hash}`) };
+  return { ctx, page, go: (hash) => page.goto(`${base}/studio/${hash}`) };
 }
 async function click(page, sel, pause = 500) {
   const el = page.locator(sel).first();
@@ -110,6 +110,19 @@ const hash = ({ l, s }) => `#/l/${l.id}/edit/${s.id}`;
   const video = await page.video().path();
   console.log(`editor ${video} ${((Date.now() - t0) / 1000).toFixed(1)}`);
   await ctx.close();
+}
+{ // settings panels, cut to the part the README shows (a tall window, so the panel needn't scroll)
+  const panel = async (section, from, to, file) => {
+    const { ctx, page, go } = await open(LIB, { "settings-section": section });
+    await page.setViewportSize({ width: VIEW.width, height: 2400 });
+    await go(hash(first)); await editorReady(page);
+    const side = await page.locator(".side-main").boundingBox();
+    const a = await page.locator(from).first().boundingBox(), b = await page.locator(to).first().boundingBox();
+    await page.screenshot({ path: `${OUT}/${file}`, clip: { x: side.x, y: a.y - 8, width: side.width, height: b.y + b.height - a.y + 16 } });
+    await ctx.close();
+  };
+  await panel("framing", ".side-title", ".side-main .panel > .help >> nth=1", "follow.png");
+  await panel("post", ".side-title", ".side-main .panel", "export.png");
 }
 if (EMPTY) { // the first visit: the welcome, then down the page
   const { ctx, page, go } = await open(EMPTY, {}, true);
