@@ -1,3 +1,5 @@
+![Video Clipper: a long talk with a red 9:16 frame on the speaker, and the short it becomes, captioned in Arabic](docs/brand/artwork/readme-banner.png)
+
 # Video Clipper — long talks → vertical shorts
 
 Turns selected moments of a long video of people talking (a lecture, podcast,
