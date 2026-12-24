@@ -59,6 +59,8 @@ export interface Ed {
   renderedVersion: number;
   cameras: Cameras | null;
   framingVersion: number;
+  /** post the rendered short to YouTube; resolves once the upload shows in `jobs` */
+  publish: (privacy: string, at: number | null) => Promise<void>;
   setFraming: (cid: number, manual: { x: number; y: number } | null) => Promise<void>;
   setCameraZoom: (cid: number, zoom: number | null) => Promise<void>;
   setFramingAt: (t: number, x: number) => Promise<void>;
@@ -216,7 +218,7 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
             setRenderedVersion(Date.now());
             api.shorts(lectureId).then((list) => setShorts((cur) => cur.map((c) => {
               const fresh = list.find((l) => l.id === c.id);
-              return fresh && !dirty.current.has(c.id) ? fresh : fresh ? { ...c, rendered: fresh.rendered, last_render: fresh.last_render } : c;
+              return fresh && !dirty.current.has(c.id) ? fresh : fresh ? { ...c, rendered: fresh.rendered, last_render: fresh.last_render, stale: fresh.stale } : c;
             })));
           }
         }
@@ -262,6 +264,7 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
   }, [current, remember]);
 
   const [captionsVersion, setCaptionsVersion] = useState(0);
+  const [savedVersion, setSavedVersion] = useState(0);  // goes up when a change to a short has been saved
   const step = useCallback((dir: "undo" | "redo") => {
     const s = shortsRef.current.find((x) => x.id === currentId);
     if (!s) return;
@@ -274,7 +277,7 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
     setShorts((list) => list.map((x) => (x.id === s.id ? { ...x, ...to.settings, caption_edits: to.edits } : x)));
     if (JSON.stringify(to.edits) !== JSON.stringify(s.caption_edits ?? null)) {
       api.setCaptionEdits(lectureId, s.id, to.edits ?? { starts: [], joins: [], times: {} })
-        .then(() => setCaptionsVersion((v) => v + 1)).catch((e) => setError(e.message));
+        .then(() => { setCaptionsVersion((v) => v + 1); setSavedVersion((v) => v + 1); }).catch((e) => setError(e.message));
     }
     setHistoryVersion((v) => v + 1);
   }, [currentId, lectureId]);
@@ -284,9 +287,20 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
   useEffect(() => {
     if (!current || !debouncedKey || !dirty.current.has(current.id)) return;
     dirty.current.delete(current.id);
-    api.updateShort(lectureId, current.id, JSON.parse(debouncedKey)).catch((e) => setError(e.message));
+    api.updateShort(lectureId, current.id, JSON.parse(debouncedKey)).then(() => setSavedVersion((v) => v + 1)).catch((e) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedKey]);
+
+  // has a short changed since its render? The server compares, whatever changed: settings, captions, words, framing
+  useEffect(() => {
+    if (!shortsRef.current.some((s) => s.rendered)) return;
+    let live = true;
+    api.shorts(lectureId).then((list) => live && setShorts((cur) => cur.map((c) => {
+      const fresh = list.find((l) => l.id === c.id);
+      return fresh && !!fresh.stale !== !!c.stale ? { ...c, stale: fresh.stale } : c;
+    }))).catch(() => {});
+    return () => { live = false; };
+  }, [lectureId, savedVersion, transcript, translation, framingVersion, renderedVersion]);
 
   // estimate follows the cut-relevant settings only
   const estKey = current ? JSON.stringify([current.ranges, current.min_gap, current.transition_frames, current.fit_to, current.speed]) : "";
@@ -334,7 +348,8 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
         go({ page: "editor", lecture: lectureId, mode, short: s.id });
       },
       removeShort: async (id) => {
-        await api.deleteShort(lectureId, id);
+        const gone = await api.deleteShort(lectureId, id).catch((e) => { setError(`Not deleted: ${e.message}`); return null; });
+        if (!gone) return;
         const rest = shorts.filter((s) => s.id !== id);
         setShorts(rest);
         const next = rest.filter((s) => !isEmpty(s)).sort((a, b) => b.created - a.created)[0] ?? rest[0];
@@ -373,6 +388,10 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
       translate: async () => { await api.translate(lectureId, translationLang).catch((e) => setError(e.message)); pollJobs(); },
       translateJob: jobs.find((j) => j.kind === "translate" && (j.status === "queued" || j.status === "running")) ?? null,
       renderedVersion, time, setTime, cameras, framingVersion,
+      publish: async (privacy, at) => {
+        await api.publishYoutube(lectureId, current!.id, privacy, at);
+        await pollJobs();
+      },
       setFramingAt: async (t, x) => {
         const cam = await api.setFramingAt(lectureId, t, x).catch((e) => { setError(e.message); return null; });
         if (!cam) return;
@@ -410,6 +429,7 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
         remember(`captions:${Date.now()}`);
         setShorts((l) => l.map((s) => (s.id === current.id ? { ...s, caption_edits: e } : s)));
         const c = await api.setCaptionEdits(lectureId, current.id, e).catch((err) => { setError(err.message); return null; });
+        setSavedVersion((v) => v + 1);
         // the answer is the new caption list; ask again only if settings not yet saved change it
         if (c && !dirty.current.has(current.id)) setCaptions(c);
         else setCaptionsVersion((v) => v + 1);
@@ -455,7 +475,9 @@ export function TopBar({ ed }: { ed: Ed }) {
           {shorts.map((s) => (
             <span key={s.id} className={`short-tab ${s.id === short?.id ? "on" : ""}`}>
               <button type="button" aria-current={s.id === short?.id ? "page" : undefined} onClick={() => ed.selectShort(s.id)}>
-                {s.name}{s.rendered && <span className="done" aria-label="rendered"> ✓</span>}
+                {s.name}{s.rendered && (s.stale
+                  ? <span className="stale" aria-label="changed since it was rendered" title="Changed since it was rendered: render it again to include the changes"> ↻</span>
+                  : <span className="done" aria-label="rendered"> ✓</span>)}
               </button>
               {s.id === short?.id && shorts.length > 1 && (
                 <button type="button" className="icon tab-x" aria-label={`Delete ${s.name}`} title={`Delete ${s.name}`}

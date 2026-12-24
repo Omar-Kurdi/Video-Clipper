@@ -1,5 +1,6 @@
 """The whole lecture -> short pipeline as one reusable call (CLI and web app)."""
 import json
+import math
 import shutil
 import tempfile
 from dataclasses import dataclass, field, replace
@@ -215,16 +216,20 @@ def get_words(video: Path, o: ShortOptions, progress: Progress | None = None) ->
 
 FIT_GAPS = (0.35, 0.30, 0.25, 0.20, 0.15)  # shorter pauses tried, longest first
 MAX_FIT_SPEED = 1.5                        # faster than this and speech is hard to follow
+FIT_MARGIN = 0.5                           # seconds kept free: YouTube's own encode runs a little longer and it
+                                           # rounds up, so a file of exactly 3:00 is listed as 3:01, too long for a Short
 
 
 def fit(video: Path, o: ShortOptions, words: list[dict]) -> tuple[ShortOptions, dict | None]:
     """With `o.fit_to`: the options that bring the short to that length. Cut
     pauses down to shorter ones first (only silence goes, never speech), then
-    speed up with the voice's pitch kept, up to MAX_FIT_SPEED. Returns the
+    speed up with the voice's pitch kept, up to MAX_FIT_SPEED. The short ends
+    FIT_MARGIN before the target, never after it. Returns the
     options to render with and what was done (None without a target)."""
     if not o.fit_to or not o.ranges:
         return o, None
     target = float(o.fit_to)
+    aim = target - FIT_MARGIN
     base = o.speed or 1.0
     gap, dur = o.min_gap, None
     for g in (o.min_gap, *[g for g in FIT_GAPS if g < o.min_gap]):
@@ -232,13 +237,14 @@ def fit(video: Path, o: ShortOptions, words: list[dict]) -> tuple[ShortOptions, 
         d = float(output_frames(segs, o.transition_frames) / info.fps)
         if dur is None or d < dur - 0.05:  # a shorter threshold only counts if it shortens the short
             gap, dur = g, d
-        if dur / base <= target:
+        if dur / base <= aim:
             break
-    speed = min(MAX_FIT_SPEED, max(base, dur / target))
+    # rounded up: rounded down, the short would run over
+    speed = base if dur / base <= aim else max(base, min(MAX_FIT_SPEED, math.ceil(dur / aim * 1000) / 1000))
     final = dur / speed
     return replace(o, min_gap=gap, speed=round(speed, 3)), {
         "target": target, "min_gap": gap, "speed": round(speed, 3), "final": round(final, 2),
-        "fits": final <= target + 0.05, "before": round(dur / base, 2)}
+        "fits": final <= aim + 0.05, "before": round(dur / base, 2)}
 
 
 def plan_short(video: Path, o: ShortOptions, words: list[dict]):

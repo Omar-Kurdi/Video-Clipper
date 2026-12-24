@@ -266,6 +266,8 @@ progress { width: 100%; height: 4px; accent-color: var(--red); }
 .short-tab.on { border-bottom-color: var(--fg); }
 .short-tab.on > button:first-child { color: var(--fg); font-weight: 500; }
 .short-tab .done { color: var(--muted); }
+.stale { color: var(--ochre-text); }
+p.stale { margin: 0; }
 .tab-x { width: 30px; height: 30px; font-size: 11px; margin-right: 4px; }
 .render-wrap { position: relative; display: inline-flex; }
 .render-wrap .btn.primary { height: 36px; }

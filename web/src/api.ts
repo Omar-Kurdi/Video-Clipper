@@ -109,6 +109,7 @@ export interface Short extends ShortSettings {
   published?: { youtube?: Published };
   created: number;
   rendered: boolean;
+  stale?: boolean;  // changed since it was rendered: the video doesn't show the changes
   job: Job | null;
   last_render?: { duration: number; cuts: number; hard_cuts: number; at: number };
   caption_edits?: CaptionEdits | null;  // this short's own caption splits, joins and timing

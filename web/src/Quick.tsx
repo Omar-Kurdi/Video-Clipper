@@ -329,8 +329,8 @@ export function QuickPlayer({ ed, width, overlay }: { ed: Ed; width: number; ove
     vids().forEach((v) => v.pause());
     setPlaying(false);
     try {
-      const { id: _i, lecture_id: _l, created: _c, rendered: _r, job: _j, last_render: _lr, ...settings } = s;
-      void _i; void _l; void _c; void _r; void _j; void _lr;
+      const { id: _i, lecture_id: _l, created: _c, rendered: _r, stale: _st, job: _j, last_render: _lr, ...settings } = s;
+      void _i; void _l; void _c; void _r; void _st; void _j; void _lr;
       const url = await api.previewCut(ed.lecture.id, settings, [segs[j][1], segs[j + 1][0]]);
       setExact((old) => { if (old) URL.revokeObjectURL(old); return url; });
     } finally {

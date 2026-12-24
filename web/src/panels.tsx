@@ -102,6 +102,7 @@ export function Preview({ ed, t: at, width = 270 }: { ed: Ed; t: number; width?:
             {Object.entries(SAFE_ZONES).map(([k, z]) => <option key={k} value={k}>{z.name}</option>)}
           </select>
         </label>
+        {tab === "rendered" && s?.stale && <p className="small stale" role="status">Changed since this render. Render again to include the changes.</p>}
         {tab === "rendered" && s?.rendered && (
           <a className="btn small" href={api.shortVideoUrl(ed.lecture.id, s.id) + "?download=true"} download>Download MP4</a>
         )}
@@ -305,6 +306,7 @@ function PostYoutube({ ed }: { ed: Ed }) {
   const [privacy, setPrivacy] = useState("private");
   const [when, setWhen] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);  // clicked, and not in the job list yet
   const refresh = () => api.youtube().then(setYt).catch(() => {});
   useEffect(() => {
     refresh();
@@ -317,9 +319,11 @@ function PostYoutube({ ed }: { ed: Ed }) {
   useEffect(() => { if (job?.status === "error") refresh(); }, [job?.status]); // a lapsed sign-in disconnects
   if (!yt) return null;
   const post = async () => {
-    setErr(null);
-    try { await api.publishYoutube(ed.lecture.id, s.id, privacy, when ? new Date(when).getTime() / 1000 : null); }
+    if (sending) return;
+    setErr(null); setSending(true);
+    try { await ed.publish(privacy, when ? new Date(when).getTime() / 1000 : null); }
     catch (e) { setErr((e as Error).message); }
+    finally { setSending(false); }
   };
   return (
     <div className="post-text">
@@ -341,9 +345,10 @@ function PostYoutube({ ed }: { ed: Ed }) {
           <label className="field"><span className="small muted">Publish at (optional)</span>
             <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
           {when && <p className="small muted">Scheduled videos stay private until that time, then YouTube makes them public. Clear the time to pick another visibility. <button type="button" className="link small" onClick={() => setWhen("")}>Clear time</button></p>}
-          <button type="button" className="btn small primary" disabled={!s.rendered || !!running} onClick={post}
+          {s.stale && <p className="small stale">{s.name} was changed after it was rendered. This posts the old render: render it again first to include the changes.</p>}
+          <button type="button" className="btn small primary" disabled={!s.rendered || !!running || sending} onClick={post}
             title={!s.rendered ? "Render the short first" : undefined}>
-            {running ? `Uploading… ${Math.round((job!.progress ?? 0) * 100)}%` : when ? "Schedule on YouTube" : "Post to YouTube"}
+            {sending && !running ? "Starting…" : running ? `Uploading… ${Math.round((job!.progress ?? 0) * 100)}%` : when ? "Schedule on YouTube" : "Post to YouTube"}
           </button>
           {done && <p className="small">Posted{done.publish_at ? `, goes public ${new Date(done.publish_at * 1000).toLocaleString()}` : ` (${done.privacy})`}: <a href={done.url} target="_blank" rel="noreferrer">{done.url}</a></p>}
         </>
@@ -740,7 +745,7 @@ export function summary(ed: Ed, sec: Section): string {
   }
   if (sec === "post") {
     if (s.published?.youtube) return "Posted to YouTube";
-    return !s.rendered ? "Render first" : s.post?.title ? "Text ready" : "Ready to post";
+    return !s.rendered ? "Render first" : s.stale ? "Changed since its render" : s.post?.title ? "Text ready" : "Ready to post";
   }
   const vol = (s.even_volume ?? true) ? "even volume" : "original volume";
   if (s.fit_to) return `Fit into ${fmt(s.fit_to, 0)} · ${vol}`;

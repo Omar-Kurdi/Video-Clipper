@@ -196,7 +196,7 @@ export function Landing() {
                             onClick={(e) => { e.preventDefault(); open(l, s.id); }}>
                             {/* rendered: a frame of the short; a draft: the lecture, faded */}
                             <i aria-hidden="true" style={{ backgroundImage: `url(${s.rendered ? api.shortThumb(l.id, s.id, s.last_render?.at) : api.thumbUrl(l.id)})` }} />
-                            <span>{s.name}{s.rendered ? " ✓" : ""}</span>
+                            <span>{s.name}{s.stale ? <span title="Changed since it was rendered"> ↻</span> : s.rendered ? " ✓" : ""}</span>
                           </a>
                         ))}
                       </div>

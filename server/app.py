@@ -2,12 +2,14 @@
 
     uvicorn server.app:app --port 8000
 """
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import time
 from dataclasses import asdict
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -22,6 +24,7 @@ from shorts.transcribe import fill_holes, holes, load_words, release_whisper, tr
 from shorts.translate import LANGS, translate
 from shorts.translate import edit as edit_translation
 from shorts.translate import load as load_translation
+from shorts.translate import translation_path
 
 from . import media, publish, store
 from .jobs import Jobs
@@ -47,7 +50,8 @@ def _free_gb() -> float:
 @app.on_event("startup")
 def _cleanup() -> None:
     """Tidy up after an interrupted run (crash, reboot, server stopped mid-job):
-    render work files, preview clips, and transcriptions left marked running."""
+    render work files, preview clips, transcriptions left marked running, and
+    imports cut off half-way (marked failed, so the library offers Try again)."""
     for d in store.DATA.glob("lectures/*/renders/shorts-*"):
         shutil.rmtree(d, ignore_errors=True)
     for f in [*store.DATA.glob("lectures/*/renders/*.part.mp4"), *store.DATA.glob("lectures/*/tmp/*")]:
@@ -56,6 +60,10 @@ def _cleanup() -> None:
         if meta.get("transcript") == "running":  # no job survives a restart
             done = words_path(store.lecture_dir(meta["id"]) / meta["source"]).exists()
             store.update_lecture(meta["id"], transcript="ready" if done else "none")
+        if meta.get("status") in ("importing", "analyzing"):
+            store.update_lecture(meta["id"], status="error")
+
+
 jobs = Jobs()
 WEB = Path(__file__).resolve().parent.parent / "web" / "dist"
 
@@ -228,8 +236,11 @@ def retry_import(lid: str):
 def import_upload(file: UploadFile = File(...), language: str = Form("ar")):
     ext = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
     meta = store.new_lecture(Path(file.filename or "Lecture").stem, f"source{ext}", language or None)
-    with open(store.lecture_dir(meta["id"]) / meta["source"], "wb") as f:
+    src = store.lecture_dir(meta["id"]) / meta["source"]
+    part = src.with_name(src.name + ".part")  # an upload cut off half-way is never taken for the video
+    with open(part, "wb") as f:
         shutil.copyfileobj(file.file, f, length=8 << 20)
+    part.replace(src)
     _analyze_job(meta["id"])
     return _lecture_out(store.get_lecture(meta["id"]))
 
@@ -617,7 +628,7 @@ def short_publish_youtube(lid: str, sid: str, body: PublishIn):
                                                      "at": time.time()}
         store.save_short(s2)
         return out
-    return jobs.submit("publish", run, lane="io", lecture_id=lid, short_id=sid)
+    return jobs.submit("publish", run, lane="io", once=True, lecture_id=lid, short_id=sid)  # two clicks post once
 
 
 def _moments_path(lid: str) -> Path:
@@ -813,10 +824,53 @@ def shorts(lid: str):
     return [_short_out(s) for s in store.list_shorts(lid)]
 
 
+@lru_cache(maxsize=16)
+def _parsed(path: str, _mtime: int, _size: int) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _json(p: Path) -> dict | None:
+    """The file's JSON, parsed again only when it changes. Read it, don't change it."""
+    if not p.exists():
+        return None
+    st = p.stat()
+    return _parsed(str(p), st.st_mtime_ns, st.st_size)
+
+
+def _render_mark(s: dict) -> str:
+    """A fingerprint of everything the rendered video shows of this short: its
+    settings, and in its clips the words, the translation if it is shown, and
+    the framing set by hand. Not its name or post text, which aren't in the video."""
+    lid = s["lecture_id"]
+    meta = store.get_lecture(lid)
+    src = store.lecture_dir(lid) / meta["source"]
+    opts = asdict(_options(meta, s))
+    if not any((opts["caption_edits"] or {}).values()):
+        opts["caption_edits"] = None  # undo leaves empty lists behind
+
+    def shown(a: float, b: float) -> bool:
+        return any(a < y and b > x for x, y in opts["ranges"])
+
+    tr = _json(words_path(src)) or {}
+    words = [[w["w"], w["s"], w["e"], w.get("quran"), w.get("spoken")] for w in tr.get("words", []) if shown(w["s"], w["e"])]
+    segs = [k for k, g in enumerate(tr.get("segments", [])) if shown(g["s"], g["e"])]
+    lines = {}
+    for lang in {opts["caption_lang"], opts["caption_lang2"]} - {None, "original"}:
+        said = (_json(translation_path(src, lang)) or {}).get("segments", [])
+        lines[lang] = [said[k]["text"] for k in segs if k < len(said)]
+    cams = _json(media.cameras_path(lid)) or {}
+    seen = {x[1] for x in cams.get("samples", []) if shown(x[0] - 1, x[0] + 1)}
+    framing = [[c["id"], c.get("manual"), c.get("zoom")] for c in cams.get("cameras", [])
+               if (c["id"] in seen or c.get("added")) and (c.get("manual") or c.get("zoom"))]
+    return hashlib.sha1(json.dumps([opts, words, lines, framing], sort_keys=True).encode()).hexdigest()
+
+
 def _short_out(s: dict) -> dict:
     job = jobs.active(short_id=s["id"])
     rendered = store.render_path(s["lecture_id"], s["id"]).exists()
-    return {**s, "job": job, "rendered": rendered}
+    # changed since it was rendered? (renders from before this was kept can't tell)
+    mark = (s.get("last_render") or {}).get("mark")
+    return {**s, "job": job, "rendered": rendered, "stale": bool(rendered and mark and mark != _render_mark(s))}
 
 
 @app.post("/api/lectures/{lid}/shorts")
@@ -869,6 +923,10 @@ def set_short_captions(lid: str, sid: str, body: CaptionEditsIn):
 
 @app.delete("/api/lectures/{lid}/shorts/{sid}")
 def delete_short(lid: str, sid: str):
+    running = jobs.active(short_id=sid)
+    if running:
+        doing = {"render": "rendering", "publish": "uploading to YouTube"}.get(running["kind"], "being worked on")
+        raise HTTPException(409, f"it is still {doing}; wait until that finishes")
     store.delete_short(lid, sid)
     return {"ok": True}
 
@@ -893,13 +951,14 @@ def render_short(lid: str, sid: str):
             media.transcript(lid)  # brings the Quran/hadith marks up to date before they're burned in
         report(stage="finding the speaker")
         opts.identity = media.cameras(lid)
+        mark = _render_mark(s)  # as rendered: changes made while it renders count as later ones
         tmp = out.with_suffix(".part.mp4")
         res = make_short(store.source_path(lid), tmp, opts,
                          progress=lambda stage, f: report(progress=f, stage=stage),
                          log=lambda m: report(message=m))
         tmp.replace(out)
         s2 = store.get_short(lid, sid)
-        s2["last_render"] = {**res, "at": time.time()}
+        s2["last_render"] = {**res, "at": time.time(), "mark": mark}
         store.save_short(s2)
         return res
     return jobs.submit("render", run, lecture_id=lid, short_id=sid, name=s["name"])

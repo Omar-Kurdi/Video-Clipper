@@ -21,10 +21,18 @@ class Jobs:
             threading.Thread(target=self._worker, args=(q,), daemon=True, name=f"jobs-{name}").start()
 
     def submit(self, kind: str, fn: Callable[[Report], dict | None], lane: str = "gpu",
-               **meta) -> dict:
+               once: bool = False, **meta) -> dict:
+        """once: when a job of this kind with the same `meta` is already queued or
+        running, return that one instead (checked and added in one step, so two
+        requests at the same instant can't both start it)."""
         job = {"id": new_id(), "kind": kind, "status": "queued", "progress": 0.0, "stage": "",
                "message": "", "result": None, "created": time.time(), **meta}
         with self._lock:
+            if once:
+                for j in self._jobs.values():
+                    if (j["kind"] == kind and j["status"] in ("queued", "running")
+                            and all(j.get(k) == v for k, v in meta.items())):
+                        return dict(j)
             self._jobs[job["id"]] = job
         self._lanes[lane].put((job["id"], fn))
         return dict(job)

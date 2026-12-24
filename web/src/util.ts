@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 export function fmt(t: number, decimals = 1): string {
   if (!isFinite(t)) return "--:--";
-  t = Math.max(0, t);
+  const p = 10 ** decimals;
+  t = Math.round(Math.max(0, t) * p) / p; // rounded first, so 179.5 is 03:00, not 02:60
   const h = Math.floor(t / 3600);
   const m = Math.floor((t % 3600) / 60);
   const s = (t % 60).toFixed(decimals).padStart(decimals ? 3 + decimals : 2, "0");
