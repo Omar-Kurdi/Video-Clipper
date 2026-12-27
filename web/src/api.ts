@@ -172,6 +172,7 @@ export interface Camera {
   auto: { x: number; y: number; w: number } | null;
   manual: { x: number; y: number } | null;
   zoom?: number | null;
+  added?: boolean;  // made by hand from a shot that was taken for another camera
 }
 export interface Cameras { status: "ready" | "analyzing"; has_lecturer?: boolean; cameras: Camera[]; job?: Job }
 
@@ -252,6 +253,7 @@ export const api = {
     req<{ camera: number | null; mode: "manual" | "lecturer" | "camera" | "none"; x: number; y: number; zoom: number | null }>(
       `/api/lectures/${id}/framing-at?t=${t.toFixed(3)}`),
   setFramingAt: (id: string, t: number, x: number) => req<Camera>(`/api/lectures/${id}/framing-at`, json({ t, x }, "PUT")),
+  addCamera: (id: string, t: number) => req<Camera>(`/api/lectures/${id}/cameras`, json({ t }, "POST")),
   setCameraZoom: (id: string, cid: number, zoom: number | null) =>
     req<Camera>(`/api/lectures/${id}/cameras/${cid}`, json({ zoom }, "PUT")),
   setFraming: (id: string, cid: number, manual: { x: number; y: number } | null) =>

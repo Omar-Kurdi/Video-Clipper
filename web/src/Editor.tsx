@@ -64,6 +64,7 @@ export interface Ed {
   setFraming: (cid: number, manual: { x: number; y: number } | null) => Promise<void>;
   setCameraZoom: (cid: number, zoom: number | null) => Promise<void>;
   setFramingAt: (t: number, x: number) => Promise<void>;
+  addCamera: (t: number) => Promise<void>;
   editSegment: (k: number, text: string | null) => Promise<void>;
   editWord: (i: number, text: string | null) => Promise<void>;
   missingWord: (i: number, add: boolean) => Promise<void>;
@@ -397,6 +398,12 @@ export function Editor({ lectureId, mode, shortId }: { lectureId: string; mode: 
         if (!cam) return;
         setCameras((c) => c && { ...c, cameras: c.cameras.some((y) => y.id === cam.id)
           ? c.cameras.map((y) => (y.id === cam.id ? cam : y)) : [...c.cameras, cam] });  // a new angle for a cutaway
+        setFramingVersion((v) => v + 1);
+      },
+      addCamera: async (t) => {
+        const cam = await api.addCamera(lectureId, t).catch((e) => { setError(e.message); return null; });
+        if (!cam) return;
+        setCameras((c) => c && { ...c, cameras: [...c.cameras, cam] });
         setFramingVersion((v) => v + 1);
       },
       setCameraZoom: async (cid, zoom) => {

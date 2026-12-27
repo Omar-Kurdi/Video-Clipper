@@ -474,9 +474,13 @@ function CameraCard({ ed, cam, index }: { ed: Ed; cam: Camera; index: number }) 
   );
 }
 
+/** Seen only once, and not added by hand. */
+export const isMinor = (c: Camera) => c.count < 2 && !c.added;
+
 /** Cameras by how much of the video they cover; one-off shots come last. */
 export function sortedCameras(ed: Ed): Camera[] {
-  return [...(ed.cameras?.cameras ?? [])].sort((a, b) => b.count - a.count);
+  const rank = (c: Camera) => (isMinor(c) ? c.count : c.count + 1);  // the ones added by hand come before one-off shots
+  return [...(ed.cameras?.cameras ?? [])].sort((a, b) => rank(b) - rank(a));
 }
 
 export function FramingPanel({ ed }: { ed: Ed }) {
@@ -485,8 +489,8 @@ export function FramingPanel({ ed }: { ed: Ed }) {
   if (!s) return null;
   // every angle seen at least twice; one-off shots (often cutaways) are listed on request
   const all = sortedCameras(ed);
-  const minor = all.filter((c) => c.count < 2).length;
-  const cams = showAll ? all : all.filter((c) => c.count >= 2);
+  const minor = all.filter(isMinor).length;
+  const cams = showAll ? all : all.filter((c) => !isMinor(c));
   return (
     <div className="panel">
       <div className="row"><label htmlFor="zoom">Zoom (all cameras)</label><span className="val">{s.zoom < 1 ? "wider " : s.zoom > 1 ? "closer " : ""}{s.zoom.toFixed(2)}×</span></div>
@@ -739,7 +743,7 @@ export function summary(ed: Ed, sec: Section): string {
     return n == null ? "" : `${n} caption${n === 1 ? "" : "s"}, word for word`;
   }
   if (sec === "framing") {
-    const cams = (ed.cameras?.cameras ?? []).filter((c) => c.count >= 2);
+    const cams = (ed.cameras?.cameras ?? []).filter((c) => !isMinor(c));
     const manual = cams.filter((c) => c.manual).length;
     return `Zoom ${s.zoom.toFixed(2)}× · ${cams.length} camera${cams.length === 1 ? "" : "s"}${manual ? `, ${manual} set by hand` : ""}`;
   }

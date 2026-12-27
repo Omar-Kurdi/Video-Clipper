@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { api, type Moment, type Range, type Word } from "./api";
 import { Confirm } from "./Confirm";
 import { TopBar, type Ed } from "./Editor";
-import { CaptionTextPanel, CaptionsPanel, ClipStrip, captionEdit, ExportPanel, FramingPanel, PausesPanel, PostPanel, Preview, Stats, cropWidth, sortedCameras, summary, type Section } from "./panels";
+import { CaptionTextPanel, CaptionsPanel, ClipStrip, captionEdit, ExportPanel, FramingPanel, PausesPanel, PostPanel, Preview, Stats, cropWidth, isMinor, sortedCameras, summary, type Section } from "./panels";
 import { VolumeControl } from "./Volume";
 import { SpeedPicker, at, previewCommand, trackFor, type Track } from "./Quick";
 import { Timeline } from "./Timeline";
@@ -315,6 +315,7 @@ export function Workspace({ ed }: { ed: Ed }) {
   const s = ed.short;
   const [track, setTrack] = useState<Track>([]);
   useEffect(() => { trackFor(ed.lecture.id, ed.framingVersion > 0).then(setTrack); }, [ed.lecture.id, ed.framingVersion]);
+  const [splitting, setSplitting] = useState(false);
   const [guideDrag, setGuideDragState] = useState<number | null>(null);
   const guideRef = useRef<number | null>(null);
   const setGuideDrag = (v: number | null) => { guideRef.current = v; setGuideDragState(v); };
@@ -339,7 +340,7 @@ export function Workspace({ ed }: { ed: Ed }) {
   const camIndex = cam ? sortedCameras(ed).findIndex((c) => c.id === cam.id) : -1;
   const how = (useExact ? exact!.mode : cam?.manual ? "manual" : "lecturer");
   const guideLabel = cam
-    ? `${camIndex >= 0 ? `Camera ${camIndex + 1}${cam.count < 2 ? " (one-off)" : ""}` : "9:16 frame"} · ${how === "manual" ? "your framing" : how === "lecturer" ? "on the speaker" : how === "camera" ? "usual position" : "centred"}${playing ? "" : " · drag to adjust"}`
+    ? `${camIndex >= 0 ? `Camera ${camIndex + 1}${isMinor(cam) ? " (one-off)" : ""}` : "9:16 frame"} · ${how === "manual" ? "your framing" : how === "lecturer" ? "on the speaker" : how === "camera" ? "usual position" : "centred"}${playing ? "" : " · drag to adjust"}`
     : `9:16 frame${playing ? "" : " · drag to adjust"}`;
   const guideX = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
@@ -370,7 +371,14 @@ export function Workspace({ ed }: { ed: Ed }) {
           {folded.source && <FoldStrip part="source" from="left" onOpen={() => fold("source", false)} />}
           <div className="sec-head">
             <b>Video</b><span className="muted small">the source, with the 9:16 frame the short takes</span>
-            <span className="grow" /><FoldButton part="source" to="left" onFold={() => fold("source", true)} />
+            <span className="grow" />
+            {!playing && useExact && cam && camIndex >= 0 && !cam.added && (
+              <button type="button" className="link small" disabled={splitting}
+                title="If this shot was taken for the wrong camera: gives it a frame of its own, so moving it leaves the other camera alone"
+                onClick={() => { setSplitting(true); ed.addCamera(video.current?.currentTime ?? time).finally(() => setSplitting(false)); }}>
+                Not Camera {camIndex + 1}? Frame it separately
+              </button>
+            )}<FoldButton part="source" to="left" onFold={() => fold("source", true)} />
           </div>
           <div className="player" style={{
             // exactly the video's shape, so the 9:16 frame lines up with the picture

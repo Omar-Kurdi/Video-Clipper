@@ -49,6 +49,7 @@ MERGE_INLIERS = 40      # same angle: at least this many consistent feature matc
 LOCATE_INLIERS = 25
 MERGE_SCALE = (0.8, 1.25)   # clearly different zoom levels stay separate angles
 LOCATE_SCALE = (0.5, 2.0)
+SAME_VIEW = 0.45        # thumbnail correlation below which two frames can't be the same still view
 
 
 def signature(frame: np.ndarray) -> np.ndarray:
@@ -61,6 +62,14 @@ def signature(frame: np.ndarray) -> np.ndarray:
 
 def sig_dist(a, b) -> float:
     return float(np.mean(np.abs(np.asarray(a, np.float32) - np.asarray(b, np.float32))))
+
+
+def same_view(a, b) -> bool:
+    """Could these two thumbnails be one still view? (Correlation, so a change of light doesn't matter.)"""
+    a, b = np.ravel(np.asarray(a, np.float32)), np.ravel(np.asarray(b, np.float32))
+    if a.std() < 1e-3 or b.std() < 1e-3:
+        return True
+    return float(np.corrcoef(a, b)[0, 1]) >= SAME_VIEW
 
 
 def _recognizer():
@@ -124,19 +133,53 @@ def _geo_gray(frame: np.ndarray, gw: int, gh: int) -> np.ndarray:
     return cv2.cvtColor(cv2.resize(frame, (gw, gh), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
 
 
-def _homography(fa, fb, scale=LOCATE_SCALE):
-    """Homography taking points of image a to image b, and its inlier count."""
+def _matches(fa, fb) -> tuple[np.ndarray, np.ndarray]:
+    """Points of image a and the points of image b that look like them."""
     (ka, da), (kb, db) = fa, fb
+    none = np.zeros((0, 2), np.float32)
     if da is None or db is None or len(ka) < 20 or len(kb) < 20:
-        return None, 0
+        return none, none
     if _bf is None:
         _features(np.zeros((8, 8), np.uint8))
     pairs = _bf.knnMatch(da, db, k=2)
     good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
-    if len(good) < 15:
+    if not good:
+        return none, none
+    return np.float32([ka[m.queryIdx].pt for m in good]), np.float32([kb[m.trainIdx].pt for m in good])
+
+
+def _unmoved(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    return np.hypot(*(A - B).T) < 1.5
+
+
+def graphics(views: list[tuple], gw: int, gh: int) -> np.ndarray:
+    """Where the channel's banner and logo are, as a mask: what sits at the very
+    same place in frames that show different scenes. `views`: (features, thumbnail)."""
+    mask = np.zeros((gh, gw), np.uint8)
+    for i, (fa, sa) in enumerate(views):
+        for fb, sb in views[:i]:
+            if not same_view(sa, sb):
+                A, B = _matches(fa, fb)
+                for x, y in A[_unmoved(A, B)]:
+                    cv2.circle(mask, (int(x), int(y)), 14, 1, -1)
+    return mask > 0
+
+
+def _homography(fa, fb, scale=LOCATE_SCALE, still: bool = True, overlay: np.ndarray | None = None):
+    """Homography taking points of image a to image b, and its inlier count.
+    A channel's banner or logo sits at the very same place whatever the scene, so
+    matches that didn't move don't count inside `overlay` (see graphics), nor
+    anywhere if the pictures look different (`still` False, see same_view)."""
+    A, B = _matches(fa, fb)
+    if len(A) and not still:
+        keep = ~_unmoved(A, B)
+        A, B = A[keep], B[keep]
+    elif len(A) and overlay is not None:
+        x, y = np.clip(A.astype(int), 0, (overlay.shape[1] - 1, overlay.shape[0] - 1)).T
+        keep = ~(_unmoved(A, B) & overlay[y, x])
+        A, B = A[keep], B[keep]
+    if len(A) < 15:
         return None, 0
-    A = np.float32([ka[m.queryIdx].pt for m in good])
-    B = np.float32([kb[m.trainIdx].pt for m in good])
     H, mask = cv2.findHomography(A, B, cv2.RANSAC, 4.0)
     if H is None:
         return None, 0
@@ -226,13 +269,19 @@ def analyze(video: Path, width: int, height: int, duration: float,
         mean = np.mean([samples[k][1] for k in g["m"]], axis=0)
         g["rep"] = min(g["m"], key=lambda k: sig_dist(samples[k][1], mean))
 
+    overlay = graphics([(feats[g["rep"]], samples[g["rep"]][1])
+                        for g in sorted(groups, key=lambda g: -len(g["m"]))[:24]], gw, gh)
+
+    def match(j: int, k: int, scale=LOCATE_SCALE):
+        return _homography(feats[j], feats[k], scale, same_view(samples[j][1], samples[k][1]), overlay)
+
     # --- 2: merge groups showing the same scene from the same angle ---
     groups.sort(key=lambda g: -len(g["m"]))
     cams: list[dict] = []
     for g in groups:
         best = None
         for c in cams:
-            H, inl = _homography(feats[g["rep"]], feats[c["rep"]], MERGE_SCALE)
+            H, inl = match(g["rep"], c["rep"], MERGE_SCALE)
             if H is not None and inl >= MERGE_INLIERS and (best is None or inl > best[2]):
                 best = (c, H, inl)
         if best:
@@ -248,17 +297,23 @@ def analyze(video: Path, width: int, height: int, duration: float,
                 if k == c["rep"]:
                     assign[k] = (c["id"], np.eye(3))
                     continue
-                H, inl = _homography(feats[k], feats[c["rep"]])
+                H, inl = match(k, c["rep"])
                 if H is None or inl < LOCATE_INLIERS:
-                    Hs, inl2 = _homography(feats[k], feats[g["rep"]])
+                    Hs, inl2 = match(k, g["rep"])
                     H = (Hg @ Hs) if Hs is not None and inl2 >= LOCATE_INLIERS else None
-                assign[k] = (c["id"], H)
+                cid = c["id"]
+                if H is None:  # alike at a glance only: the angle whose scenery does match, as the render finds it
+                    for o in cams:
+                        Ho, n = match(k, o["rep"]) if o is not c else (None, 0)
+                        if Ho is not None and n >= max(LOCATE_INLIERS, inl + 1):
+                            cid, H, inl = o["id"], Ho, n
+                assign[k] = (cid, H)
     if on_progress:
         on_progress(0.97)
 
     out_cams = []
     for c in cams:
-        members = [k for g, _ in c["groups"] for k in g["m"]]
+        members = [k for k, (cid, _) in assign.items() if cid == c["id"]]
         hits = []
         for k in members:
             sp, H = speakers[k], assign[k][1]
@@ -311,6 +366,8 @@ class Locator:
             kp = [cv2.KeyPoint(float(x), float(y), 31) for x, y in arr[f"kp{c['id']}"]]
             self.refs[c["id"]] = (kp, arr[f"des{c['id']}"] if len(kp) else None)
         self.sigs = [(np.array(sg, np.float32).reshape(SIG_H, SIG_W), c) for c in data["cameras"] for sg in c["sigs"]]
+        views = sorted((c for c in data["cameras"] if c["sigs"]), key=lambda c: -c["count"])[:24]
+        self.overlay = graphics([(self.refs[c["id"]], c["sigs"][0]) for c in views], *self.geo)
 
     def locate(self, frame: np.ndarray) -> tuple[dict, np.ndarray] | None:
         sig = signature(frame)
@@ -323,7 +380,7 @@ class Locator:
                 order.append((d, c))
         best = None
         for d, c in order[:5]:
-            H, inl = _homography(f, self.refs[c["id"]])
+            H, inl = _homography(f, self.refs[c["id"]], still=same_view(sig, c["sigs"][0]), overlay=self.overlay)
             if H is not None and inl >= LOCATE_INLIERS and (best is None or inl > best[2]):
                 best = (c, H, inl)
         # return the *current* settings of the angle (manual framing/zoom change after analysis)

@@ -786,6 +786,18 @@ def put_framing_at(lid: str, body: FramingAtIn):
         raise HTTPException(400, str(e))
 
 
+class AngleIn(BaseModel):
+    t: float
+
+
+@app.post("/api/lectures/{lid}/cameras")
+def add_camera(lid: str, body: AngleIn):
+    """The shot on screen at t was taken for another camera: make it one of its own."""
+    if not _cameras_ready(lid):
+        raise HTTPException(409, "the cameras are still being found")
+    return media.separate_angle(lid, body.t)
+
+
 @app.get("/api/lectures/{lid}/cameras/{cid}/thumb")
 def camera_thumb(lid: str, cid: int):
     p = store.lecture_dir(lid) / "cameras" / f"cam{cid}.jpg"

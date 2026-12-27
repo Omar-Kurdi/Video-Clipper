@@ -219,7 +219,7 @@ def _lock_shots(video: Path, bounds: list[int], W: int, H: int, identity: dict) 
     cap = cv2.VideoCapture(str(video))
     out = []
     for a, b in zip(bounds[:-1], bounds[1:]):
-        hits, mid = [], None
+        hits, mid, others = [], None, []
         for q in (0.2, 0.5, 0.8):
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(a + (b - a) * q))
             ok, frame = cap.read()
@@ -227,12 +227,18 @@ def _lock_shots(video: Path, bounds: list[int], W: int, H: int, identity: dict) 
                 continue
             if q == 0.5 or mid is None:
                 mid = frame
+            if q != 0.5:
+                others.append(frame)
             if ref is not None:
                 hit = identify(frame, det, rec, ref)
                 if hit:
                     hits.append(hit)
         lect = (float(np.median([h[0] for h in hits])), float(np.median([h[1] for h in hits]))) if hits else None
         fr = frame_framing(identity, mid, lecturer=lect) if mid is not None else {"mode": "none", "camera": None, "zoom": None}
+        for frame in others:  # the middle of the shot matched no angle: another moment of it may
+            if fr["camera"] is None:
+                again = frame_framing(identity, frame, lecturer=lect)
+                fr = again if again["camera"] is not None else fr
         out.append({"camera": fr["camera"],
                     "manual": {"x": fr["x"], "y": fr["y"]} if fr["mode"] == "manual" else None,
                     "lecturer": lect,

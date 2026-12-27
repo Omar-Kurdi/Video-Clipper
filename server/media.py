@@ -178,7 +178,7 @@ def framing_track(lid: str) -> list[list[float]] | None:
     out = []
     for t, cid, x, y, Hs in data["samples"]:
         cam = by_id.get(cid, {})
-        if cam.get("manual"):
+        if cam.get("manual") and (Hs or x is None):  # unsure it is this angle: the speaker, as in the render
             mx, my = cam["manual"]["x"], cam["manual"].get("y", 0.36)
             fx, fy = to_frame(Hs, mx, my, geo) if Hs else (mx, my)
         elif x is not None:
@@ -191,7 +191,7 @@ def framing_track(lid: str) -> list[list[float]] | None:
         out.append([t, round(fx, 4), round(fy, 4), cid, cam.get("zoom")])
     # samples are seconds apart: switch angles where the picture actually cuts,
     # not halfway between two samples (which framed one angle as the other)
-    cuts = _cut_times(lid, [(a[0], b[0], a[3]) for a, b in zip(out, out[1:]) if a[3] != b[3]])
+    cuts = _cut_times(lid, [(a[0], b[0], a[3], b[3]) for a, b in zip(out, out[1:]) if a[3] != b[3]])
     full = []
     for a, b in zip(out, out[1:] + [None]):
         full.append(a)
@@ -207,16 +207,19 @@ def framing_track(lid: str) -> list[list[float]] | None:
 
 
 _cutting: set[str] = set()
+CUTS_VERSION = 2  # cuts found by an older angle finder are looked for again
 
 
-def _cut_times(lid: str, pairs: list[tuple[float, float, int]]) -> dict[str, float | None]:
+def _cut_times(lid: str, pairs: list[tuple[float, float, int, int]]) -> dict[str, float | None]:
     """Where the picture switches between two samples of different angles: the
     frame after the last one the render's own angle finder still puts on the
     earlier angle. Found in the background (a few seconds per hour of video)
     and cached per pair of samples; until then the preview switches halfway."""
     cache = store.lecture_dir(lid) / "cuts.json"
     known = json.loads(cache.read_text()) if cache.exists() else {}
-    todo = [(a, b, c) for a, b, c in pairs if f"{a}-{b}" not in known]
+    if known.get("version") != CUTS_VERSION:
+        known = {"version": CUTS_VERSION}
+    todo = [(a, b, c, d) for a, b, c, d in pairs if f"{a}-{b}" not in known]
     if todo and lid not in _cutting:
         _cutting.add(lid)
         threading.Thread(target=_find_cuts, args=(lid, todo, known, cache), daemon=True).start()
@@ -233,14 +236,23 @@ def _find_cuts(lid: str, todo, known: dict, cache: Path) -> None:
         meta = store.get_lecture(lid)
         w, h = GEO_W, round(GEO_W * meta["height"] / meta["width"]) // 2 * 2
         src = str(store.source_path(lid))
-        for a, b, c0 in todo:
+        for a, b, c0, c1 in todo:
             raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a + 0.05:.3f}", "-i", src,
                                   "-an", "-vf", f"fps=10,scale={w}:{h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
                                  capture_output=True).stdout
             frames = np.frombuffer(raw, np.uint8)[: len(raw) // (w * h * 3) * w * h * 3].reshape(-1, h, w, 3)
             # cuts are mostly at the later sample (a keyframe), so look back from there
-            k = next((k for k in range(len(frames) - 1, -1, -1)
-                      if (found := loc.locate(frames[k])) and found[0]["id"] == c0), None)
+            k, run = None, len(frames)
+            for j in range(len(frames) - 1, -1, -1):
+                found = loc.locate(frames[j])
+                cid = found[0]["id"] if found else None
+                if cid == c1 and run == j + 1:
+                    run = j  # the later angle, unbroken up to the end
+                elif cid == c0 or (cid is not None and cid != c1 and run < len(frames)):
+                    k = j
+                    break
+            if k is None and 0 < run < len(frames):
+                k = run - 1
             known[f"{a}-{b}"] = None if k is None else round(min(b, a + (k + 1) / 10), 2)
         cache.write_text(json.dumps(known))
     finally:
@@ -561,10 +573,40 @@ def framing_at(lid: str, t: float) -> dict:
             "zoom": None if fr["zoom"] is None else float(fr["zoom"])}
 
 
+def _add_angle(lid: str, data: dict, frame: np.ndarray, t: float) -> dict:
+    """The shot on screen at t as a new angle, also for the samples the in-browser
+    preview plays from: outwards from t for as long as they show it."""
+    from shorts.cameras import add_angle, locator
+
+    cam = add_angle(data, frame, store.lecture_dir(lid) / "cameras")
+    loc = locator(data)
+    H, W = frame.shape[:2]
+    after = [s for s in data["samples"] if s[0] >= t][:12]
+    before = [s for s in reversed(data["samples"]) if s[0] < t][:12]
+    for side in (before, after):
+        for s in side:
+            found = loc.locate(_frame_at(store.source_path(lid), s[0], W, H))
+            if not found or found[0]["id"] != cam["id"]:
+                break
+            s[1], s[4] = cam["id"], [round(float(v), 6) for v in found[1].flatten()]
+    return cam
+
+
+def separate_angle(lid: str, t: float) -> dict:
+    """The shot on screen at t becomes a camera angle of its own, for when it was
+    taken for another one: framed automatically until it is framed by hand."""
+    meta = store.get_lecture(lid)
+    frame = _frame_at(store.source_path(lid), t, meta["width"], meta["height"])
+    data = cameras(lid)
+    cam = _add_angle(lid, data, frame, t)
+    save_cameras(lid, data)
+    return {k: v for k, v in cam.items() if k != "sigs"}
+
+
 def set_framing_at(lid: str, t: float, x: float) -> dict:
     """Set the manual framing of the camera angle shown at time t from a crop
     centre x in that frame (mapped back to the angle's reference frame)."""
-    from shorts.cameras import add_angle, to_reference
+    from shorts.cameras import to_reference
 
     meta = store.get_lecture(lid)
     frame = _frame_at(store.source_path(lid), t, meta["width"], meta["height"])
@@ -573,7 +615,7 @@ def set_framing_at(lid: str, t: float, x: float) -> dict:
         raise ValueError("couldn't tell which camera angle is on screen here")
     data = cameras(lid)
     if fr["camera"] is None:  # a shot the analysis never sampled: it becomes an angle of its own
-        cam = add_angle(data, frame, store.lecture_dir(lid) / "cameras")
+        cam = _add_angle(lid, data, frame, t)
         fr = {**fr, "camera": cam["id"], "H": np.eye(3)}
     rx, ry = to_reference(fr["H"], x, fr["y"], tuple(data["geo"]))
     cam = next(c for c in data["cameras"] if c["id"] == fr["camera"])
