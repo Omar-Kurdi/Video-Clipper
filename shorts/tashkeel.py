@@ -4,13 +4,13 @@ Whisper is good at *when* words are said but often misspells classical Arabic
 (e.g. "سعدين" for سَعْدٍ, "ساعدا" for سَعْدًا). Two Cohere models read the same
 audio again, and their words are put on Whisper's word timings:
 
-- Cohere Transcribe Arabic (CohereLabs, Apache-2.0) gets the words most right
-  (8 % word errors on our test lecture, against 16 % for Whisper) but writes
+- Cohere Transcribe 2.0 (CohereLabs, Apache-2.0) gets the words most right
+  (7 % word errors on a 41-minute lecture, against 22 % for Whisper) but writes
   no harakat. It reads the lecture the way Cohere's own long-form
   transcription does: chunks of up to 35 s, cut at the quietest moment. With
   that much context it reads far better than sentence by sentence (shorter
   windows made it skip asides before a verse and invent words in quotations).
-- Cohere-Speech-Tashkeel-2B (NAMAA-Space, Apache-2.0), its fine-tune, writes
+- Cohere-Speech-Tashkeel-2B (NAMAA-Space, Apache-2.0) writes
   full harakat and i'rab. It reads ~15 s windows of whole sentences (on 35 s
   chunks it loops); wherever it read the same word, its spelling is used.
 
@@ -22,11 +22,11 @@ in their standard form.
 Every word is then checked against three other readings of the same audio
 (aligned word by word with Needleman-Wunsch, so similar spellings pair up):
 the Tashkeel model, Whisper and NVIDIA's FastConformer (small, on the CPU). A
-word stands if any of them agrees, except that the Tashkeel model (Cohere's
-own fine-tune, prone to the same mistakes) agreeing alone, against both
-Whisper and NVIDIA, leaves it flagged. If two agree on something else, theirs is
-used (flag "voted"); if none backs it, it's kept but flagged "doubt". The other
-readings are kept in "alts" so the editor can offer them.
+word stands if any of them agrees; if none backs it, it's kept but flagged
+"doubt", with the other readings in "alts" so the editor can offer them. Two of
+them agreeing on something else doesn't replace it: on that lecture they were
+right in only 18 of 47 such words. Where Cohere's text is missing and the
+Tashkeel model's is used alone, two that agree do replace it (flag "voted").
 """
 import difflib
 import gc
@@ -35,7 +35,7 @@ from functools import lru_cache
 
 import numpy as np
 
-BASE = "CohereLabs/cohere-transcribe-arabic-07-2026"  # gated on Hugging Face: accept its terms once
+BASE = "CohereLabs/cohere-transcribe-2.0"
 MODEL = "NAMAA-Space/Cohere-Speech-Tashkeel-2B"
 VOTER = "OpenVoiceOS/stt_ar_fastconformer_hybrid_large_pcd_v1.0_onnx"  # NVIDIA FastConformer, ONNX
 SR = 16000
@@ -51,10 +51,10 @@ FORMULAS = ["صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ", "
 @lru_cache(maxsize=1)
 def _load(name: str = MODEL):
     import torch
-    from transformers import AutoProcessor, CohereAsrForConditionalGeneration
+    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
     proc = AutoProcessor.from_pretrained(name)
-    model = CohereAsrForConditionalGeneration.from_pretrained(name, dtype=torch.bfloat16, device_map="cuda").eval()
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(name, dtype=torch.bfloat16, device_map="cuda").eval()
     return proc, model
 
 
@@ -170,36 +170,24 @@ def _harakat(new: list[dict], text: str) -> list[dict]:
     return new
 
 
-def _vote(new: list[dict], others: list[str], sibling: str = "") -> list[dict]:
+def _vote(new: list[dict], others: list[str], replace: bool = False) -> list[dict]:
     """Check each word against other readings (in order of preferred spelling)
-    and Whisper's (each word's "asr"). `sibling` is a reading from a model of
-    the same family as the one that wrote `new` (the Tashkeel model, a fine-tune
-    of Cohere Transcribe Arabic): it tends to make the same mistakes, so its
-    agreement alone doesn't settle a word that both independent readings dispute:
-    the word is kept but flagged. (Replacing it by what those two heard made the
-    text worse on the test lecture, 7.6 % against 7.1 % word errors.)"""
+    and Whisper's (each word's "asr"). A word none of them backs is flagged. With
+    `replace`, a word that two of them agree against gives way to theirs."""
     from .sources import norm
 
     P = [norm(w["w"]) for w in new]
     heard = [_heard(P, t) for t in others if t]
-    sib = _heard(P, sibling) if sibling else {}
     for k, w in enumerate(new):
         asr = w.get("asr", "")
         votes = [h[k] for h in heard if k in h] + ([asr] if asr and " " not in asr else [])
         vn = [norm(v) for v in votes]
-        if P[k] in vn or not (votes or k in sib):
+        if P[k] in vn or not votes:
             continue
-        if k in sib and norm(sib[k]) == P[k]:  # only the sibling agrees
-            if len(vn) >= 2:  # and both independent readings dispute it
-                w["flag"] = "doubt"
-                w["alts"] = list(dict.fromkeys(votes))
-            continue
-        votes = ([sib[k]] if k in sib else []) + votes
-        vn = [norm(v) for v in votes]
         best = max(set(vn), key=vn.count)
         # a leading و is the commonest mishearing (often the end of the word before, as in هو):
         # it never replaces a word on its own, only flags it
-        if vn.count(best) >= 2 and best not in ("و" + P[k], P[k][1:] if P[k][:1] == "و" else None):
+        if replace and vn.count(best) >= 2 and best not in ("و" + P[k], P[k][1:] if P[k][:1] == "و" else None):
             w["alts"] = [w["w"]]
             w["w"], w["flag"] = votes[vn.index(best)], "voted"
         else:
@@ -221,6 +209,11 @@ def _decode(clips: list[np.ndarray], name: str = MODEL) -> list[str]:
     import torch
 
     proc, model = _load(name)
+    if name == BASE:
+        inputs = proc.apply_transcription_request(clips, language="ar").to(model.device, dtype=model.dtype)
+        with torch.no_grad():
+            out = model.generate(**inputs)
+        return [t.strip() for t in proc.decode(out, skip_special_tokens=True)]
     feats = proc.feature_extractor(clips, sampling_rate=SR, return_tensors="pt", padding="longest",
                                    return_attention_mask=True)
     idx = feats.pop("audio_chunk_index")
@@ -446,7 +439,7 @@ def _read(spans: list[tuple[float, float]], audio: np.ndarray, on_progress=None,
     part = lambda a, b: (lambda f: on_progress(a + (b - a) * f)) if on_progress else None  # noqa: E731
     try:
         base = _decode_all(spans, audio, part(0.0, 0.45), BASE, pad)
-    except Exception as e:  # e.g. the gated model's terms not accepted on Hugging Face
+    except Exception as e:  # e.g. not downloaded and no connection
         print(f"{BASE} unavailable ({type(e).__name__}): using the Tashkeel model alone", flush=True)
         base = [""] * len(spans)
     finally:
@@ -466,8 +459,8 @@ def _merge(old: list[dict], base: str, tash: str, other: str, edges: bool = True
         return None
     if base:
         new = _harakat(align(old, base, edges), tash)
-        return _formulas(old, _vote(new, [other], sibling=tash))
-    return _formulas(old, _vote(align(old, tash, edges), [other]))
+        return _formulas(old, _vote(new, [tash, other]))
+    return _formulas(old, _vote(align(old, tash, edges), [other], replace=True))
 
 
 def _windows(segments: list[dict]) -> list[list[int]]:
@@ -488,7 +481,7 @@ def _read_chunks(chunks: list[tuple[float, float]], words: list[dict], segments:
     part = lambda a, b: (lambda f: on_progress(a + (b - a) * f)) if on_progress else None  # noqa: E731
     try:
         base = _decode_all(chunks, audio, part(0.0, 0.45), BASE, pad=False)
-    except Exception as e:  # e.g. the gated model's terms not accepted on Hugging Face
+    except Exception as e:  # e.g. not downloaded and no connection
         print(f"{BASE} unavailable ({type(e).__name__}): using the Tashkeel model alone", flush=True)
         base = [""] * len(chunks)
     finally:

@@ -31,12 +31,9 @@ Whisper alone, without the Cohere re-read and the doubtful-word marks, which
 need the GPU.
 
 Models download on first use: about 11 GB for transcription (Whisper 2.9 GB,
-the two Cohere models 3.9 GB each, NVIDIA's checker 0.4 GB) and about 8 GB
+the two Cohere models about 4 GB each, NVIDIA's checker 0.4 GB) and about 8 GB
 more if you use translation. Only one runs on the GPU at a time (peak about
-4.5 GB). Cohere Transcribe Arabic is gated: accept its terms on its
-[Hugging Face page](https://huggingface.co/CohereLabs/cohere-transcribe-arabic-07-2026)
-and log in once with `hf auth login`; without it, transcription still works
-with the Tashkeel model alone. See [Credits](#credits) for every model.
+5 GB). See [Credits](#credits) for every model.
 
 ## Web app
 
@@ -108,21 +105,18 @@ light CPU setting is used, and the render log says which. To run in the foregrou
   you have one.
 - **Accurate Arabic**: Arabic lectures are transcribed with Whisper for the
   word timings, then the audio is re-read by
-  [Cohere Transcribe Arabic](https://huggingface.co/CohereLabs/cohere-transcribe-arabic-07-2026)
+  [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
   for the words (in up to 35 s chunks cut at pauses, as Cohere's own long-form
-  mode does: it reads much better with that context) and its fine-tune
+  mode does: it reads much better with that context) and
   [Cohere-Speech-Tashkeel-2B](https://huggingface.co/NAMAA-Space/Cohere-Speech-Tashkeel-2B)
   for the harakat. Audio is prepared exactly as Cohere's reference code does
   (librosa-style downmix and soxr resampling), since the models are sensitive
   to it. Every word is then checked against the Tashkeel model, Whisper and
-  NVIDIA's FastConformer (aligned word by word): where two agree on something
-  else, the majority wins (a lone «و» of difference never replaces a word);
-  where only the Tashkeel model, Cohere's own fine-tune, backs a word that
-  Whisper and NVIDIA both dispute, it's flagged; where nobody backs a word it gets a
-  red wavy underline (amber dotted = changed by majority), and hovering shows
-  what the others heard. Captions can show harakat everywhere, only in Quran
-  quotations, or not at all. Older transcripts get an **Upgrade to accurate
-  Arabic** button.
+  NVIDIA's FastConformer (aligned word by word): where none of them backs a
+  word it gets a red wavy underline, and hovering shows what the others heard
+  (amber dotted = changed, e.g. to a word from the lecture's title).
+  Captions can show harakat everywhere, only in Quran quotations, or not at
+  all. Older transcripts get an **Upgrade to accurate Arabic** button.
 - **Quran and hadith**: quotations are found by matching the transcript
   against the whole Quran and the six hadith books (helped by cues such as
   «قال تعالى» or «قال رسول الله ﷺ»). Without a cue a quotation needs 5 matching
@@ -351,7 +345,7 @@ code: `python tests/test_credits.py` fails when a model or dataset referenced in
 | Used for | Model / data | Licence |
 |---|---|---|
 | Speech recognition, word timings | [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) (OpenAI) via [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (`large-v3`) | MIT |
-| Accurate Arabic words | [CohereLabs/cohere-transcribe-arabic-07-2026](https://huggingface.co/CohereLabs/cohere-transcribe-arabic-07-2026) (gated: accept its terms on Hugging Face once; without it the Tashkeel model is used alone) | Apache-2.0 |
+| Accurate Arabic words | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Apache-2.0 |
 | Harakat (tashkeel) | [NAMAA-Space/Cohere-Speech-Tashkeel-2B](https://huggingface.co/NAMAA-Space/Cohere-Speech-Tashkeel-2B), fine-tuned from [Cohere Transcribe Arabic](https://huggingface.co/CohereLabs/cohere-transcribe-arabic-07-2026) | Apache-2.0 |
 | Second opinion on every word (doubtful-word marks) | [NVIDIA FastConformer Arabic (pcd)](https://huggingface.co/nvidia/stt_ar_fastconformer_hybrid_large_pcd_v1.0), ONNX export [OpenVoiceOS/stt_ar_fastconformer_hybrid_large_pcd_v1.0_onnx](https://huggingface.co/OpenVoiceOS/stt_ar_fastconformer_hybrid_large_pcd_v1.0_onnx), run with [onnx-asr](https://github.com/istupakov/onnx-asr) | CC-BY-4.0 |
 | Pause detection | [Silero VAD](https://github.com/snakers4/silero-vad) (bundled with faster-whisper) | MIT |
