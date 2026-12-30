@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from shorts.captions import PRESETS
 from shorts.pipeline import ShortOptions, estimate, make_short
 from shorts.transcribe import fill_holes, holes, load_words, release_whisper, transcribe, words_path
+from shorts.util import default_device
 from shorts.translate import LANGS, translate
 from shorts.translate import edit as edit_translation
 from shorts.translate import load as load_translation
@@ -325,6 +326,8 @@ def lecture_transcript(lid: str):
     if speech.exists() and data["words"]:
         data["holes"] = holes(data["words"], json.loads(speech.read_text()), store.get_lecture(lid).get("duration") or 1e9,
                               data.get("holes_tried"))
+    if data.get("engine") == "tinyasr":  # read without a GPU: with one now, it can be read better
+        data["upgradable"] = default_device() == "cuda"
     return data
 
 

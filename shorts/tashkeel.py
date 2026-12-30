@@ -19,14 +19,18 @@ models skipped are re-read one by one, and a sentence that still fails keeps
 Whisper's text. Set formulas (ﷺ, رضي الله عنه) that Whisper heard are written
 in their standard form.
 
-Every word is then checked against three other readings of the same audio
+Every word is then checked against two other readings of the same audio
 (aligned word by word with Needleman-Wunsch, so similar spellings pair up):
-the Tashkeel model, Whisper and NVIDIA's FastConformer (small, on the CPU). A
-word stands if any of them agrees; if none backs it, it's kept but flagged
-"doubt", with the other readings in "alts" so the editor can offer them. Two of
-them agreeing on something else doesn't replace it: on that lecture they were
-right in only 18 of 47 such words. Where Cohere's text is missing and the
-Tashkeel model's is used alone, two that agree do replace it (flag "voted").
+Whisper and tinyasr (small, on the CPU; 9 % word errors on that lecture). A
+word stands if either agrees; if neither backs it, it's kept but flagged
+"doubt", with the other readings in "alts" so the editor can offer them. The
+Tashkeel model has no say: it shares many of Cohere's mistakes. Both agreeing
+on something else doesn't replace the word: that broke more words than it
+fixed. Where Cohere's text is missing and the Tashkeel model's is used alone,
+two that agree do replace it (flag "voted").
+
+Without a GPU neither Cohere model runs: tinyasr gives the words (no harakat)
+and Whisper alone checks them.
 """
 import difflib
 import gc
@@ -37,7 +41,6 @@ import numpy as np
 
 BASE = "CohereLabs/cohere-transcribe-2.0"
 MODEL = "NAMAA-Space/Cohere-Speech-Tashkeel-2B"
-VOTER = "OpenVoiceOS/stt_ar_fastconformer_hybrid_large_pcd_v1.0_onnx"  # NVIDIA FastConformer, ONNX
 SR = 16000
 BATCH = 4
 HEAD = 0.15    # audio added before a sentence clip
@@ -58,21 +61,14 @@ def _load(name: str = MODEL):
     return proc, model
 
 
-@lru_cache(maxsize=1)
-def _voter():
-    import onnx_asr
-
-    # on the CPU: it's small and fast there, and leaves the GPU to the big model
-    return onnx_asr.load_model(VOTER, providers=["CPUExecutionProvider"])
-
-
 def _vote_texts(clips: list[np.ndarray]) -> list[str]:
+    from . import tinyasr
+
     try:
-        out = [_voter().recognize(c, sample_rate=SR) for c in clips]
+        return tinyasr.read(clips)
     except Exception as e:  # the check is optional: never fail a transcription over it
         print(f"second recogniser unavailable: {e}", flush=True)
         return [""] * len(clips)
-    return [t if isinstance(t, str) else getattr(t, "text", "") for t in out]
 
 
 def _joined(text: str) -> list[str]:
@@ -170,21 +166,23 @@ def _harakat(new: list[dict], text: str) -> list[dict]:
     return new
 
 
-def _vote(new: list[dict], others: list[str], replace: bool = False) -> list[dict]:
+def _vote(new: list[dict], others: list[str], replace: bool = False, also: str = "") -> list[dict]:
     """Check each word against other readings (in order of preferred spelling)
-    and Whisper's (each word's "asr"). A word none of them backs is flagged. With
-    `replace`, a word that two of them agree against gives way to theirs."""
+    and Whisper's (each word's "asr"). A word none of them backs is flagged, also
+    when they heard nothing there. With `replace`, a word that two of them agree against gives way to theirs. `also`:
+    a reading without a say in it, only offered in "alts" when it differs."""
     from .sources import norm
 
     P = [norm(w["w"]) for w in new]
     heard = [_heard(P, t) for t in others if t]
+    more = _heard(P, also) if also else {}
     for k, w in enumerate(new):
         asr = w.get("asr", "")
         votes = [h[k] for h in heard if k in h] + ([asr] if asr and " " not in asr else [])
         vn = [norm(v) for v in votes]
-        if P[k] in vn or not votes:
+        if P[k] in vn or not (votes or heard):
             continue
-        best = max(set(vn), key=vn.count)
+        best = max(vn, key=vn.count, default="")
         # a leading و is the commonest mishearing (often the end of the word before, as in هو):
         # it never replaces a word on its own, only flags it
         if replace and vn.count(best) >= 2 and best not in ("و" + P[k], P[k][1:] if P[k][:1] == "و" else None):
@@ -192,7 +190,7 @@ def _vote(new: list[dict], others: list[str], replace: bool = False) -> list[dic
             w["w"], w["flag"] = votes[vn.index(best)], "voted"
         else:
             w["flag"] = "doubt"
-            w["alts"] = list(dict.fromkeys(votes))
+            w["alts"] = list(dict.fromkeys(votes + ([more[k]] if k in more and norm(more[k]) != P[k] else [])))
     return new
 
 
@@ -431,11 +429,19 @@ def _decode_all(spans: list[tuple[float, float]], audio: np.ndarray, on_progress
     return texts
 
 
+def _light(spans: list[tuple[float, float]], audio: np.ndarray, pad: bool = True) -> tuple[list, list, list]:
+    """_read without a GPU: tinyasr's words, with only Whisper left to check them."""
+    none = [""] * len(spans)
+    return _vote_texts([_clip(audio, a, b, pad) for a, b in spans]), none, none
+
+
 def _read(spans: list[tuple[float, float]], audio: np.ndarray, on_progress=None,
-          pad: bool = True) -> tuple[list, list, list]:
+          pad: bool = True, gpu: bool = True) -> tuple[list, list, list]:
     """(base model, Tashkeel model, second recogniser) texts for each span, one
     model on the GPU at a time. Without access to the base model, its texts are
     empty and the Tashkeel model's are used alone."""
+    if not gpu:
+        return _light(spans, audio, pad)
     part = lambda a, b: (lambda f: on_progress(a + (b - a) * f)) if on_progress else None  # noqa: E731
     try:
         base = _decode_all(spans, audio, part(0.0, 0.45), BASE, pad)
@@ -459,7 +465,8 @@ def _merge(old: list[dict], base: str, tash: str, other: str, edges: bool = True
         return None
     if base:
         new = _harakat(align(old, base, edges), tash)
-        return _formulas(old, _vote(new, [tash, other]))
+        # the Tashkeel model shares many of the base model's mistakes, so it only gets a say when tinyasr has none
+        return _formulas(old, _vote(new, [other], also=tash) if other else _vote(new, [tash]))
     return _formulas(old, _vote(align(old, tash, edges), [other], replace=True))
 
 
@@ -474,10 +481,12 @@ def _windows(segments: list[dict]) -> list[list[int]]:
 
 
 def _read_chunks(chunks: list[tuple[float, float]], words: list[dict], segments: list[dict],
-                 audio: np.ndarray, on_progress=None) -> tuple[list, list, list]:
+                 audio: np.ndarray, on_progress=None, gpu: bool = True) -> tuple[list, list, list]:
     """Like _read, but the Tashkeel model reads ~15 s windows of whole sentences
     (on 35 s chunks it loops); its words are put on Whisper's timings and
     gathered into the chunks by time."""
+    if not gpu:
+        return _light(chunks, audio, pad=False)
     part = lambda a, b: (lambda f: on_progress(a + (b - a) * f)) if on_progress else None  # noqa: E731
     try:
         base = _decode_all(chunks, audio, part(0.0, 0.45), BASE, pad=False)
@@ -500,10 +509,11 @@ def _read_chunks(chunks: list[tuple[float, float]], words: list[dict], segments:
 
 
 def rewrite(words: list[dict], segments: list[dict], audio: np.ndarray,
-            on_progress=None) -> tuple[list[dict], list[dict], int]:
-    """Re-read the lecture; returns (words, segments, sentences improved)."""
+            on_progress=None, gpu: bool = True) -> tuple[list[dict], list[dict], int]:
+    """Re-read the lecture; returns (words, segments, sentences improved).
+    Without a GPU: with tinyasr's words, which have no harakat."""
     chunks = _chunks(audio)
-    read = _read_chunks(chunks, words, segments, audio, (lambda f: on_progress(0.85 * f)) if on_progress else None)
+    read = _read_chunks(chunks, words, segments, audio, (lambda f: on_progress(0.85 * f)) if on_progress else None, gpu)
 
     seg_of = [0] * len(words)
     for k, g in enumerate(segments):
@@ -531,7 +541,7 @@ def rewrite(words: list[dict], segments: list[dict], audio: np.ndarray,
                    if k in failed or len(per_seg[k]) * 2 < g["w1"] - g["w0"])
     if retry:
         spans = [(segments[k]["s"], segments[k]["e"]) for k in retry]
-        read = _read(spans, audio, (lambda f: on_progress(0.85 + 0.15 * f)) if on_progress else None)
+        read = _read(spans, audio, (lambda f: on_progress(0.85 + 0.15 * f)) if on_progress else None, gpu=gpu)
         for k, base, tash, other in zip(retry, *read):
             new = _merge(words[segments[k]["w0"]:segments[k]["w1"]], base, tash, other)
             per_seg[k] = new or []

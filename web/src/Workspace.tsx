@@ -1056,16 +1056,16 @@ function TranscriptInfo({ ed }: { ed: Ed }) {
   return (
     <div className="tr-info">
       <span className="muted small">
-        {tr.engine === "tashkeel" ? "Accurate Arabic with harakat" : "Standard transcript"}
+        {tr.engine === "tashkeel" ? "Accurate Arabic with harakat" : tr.engine === "tinyasr" ? "Accurate Arabic without harakat" : "Standard transcript"}
         {(q || h) ? ` · ${q} Quran quotation${q === 1 ? "" : "s"} · ${h} hadith` : ""}
       </span>
-      {arabic && tr.engine !== "tashkeel" && !ed.transcribeJob && (
+      {arabic && (tr.engine === "tinyasr" ? tr.upgradable : tr.engine !== "tashkeel") && !ed.transcribeJob && (
         <button type="button" className="btn small" onClick={() => setUpgrading(true)}>Upgrade to accurate Arabic</button>
       )}
       {upgrading && (
         <Confirm action="Transcribe again" onCancel={() => setUpgrading(false)}
           onConfirm={() => { setUpgrading(false); ed.transcribe("tashkeel"); }}>
-          Transcribe again with accurate Arabic (with harakat)? Your text corrections in this video will be replaced.
+          Transcribe again with accurate Arabic? Your text corrections in this video will be replaced.
         </Confirm>
       )}
       {ed.transcribeJob && <span className="small">Transcribing… {Math.round(ed.transcribeJob.progress * 100)}%</span>}

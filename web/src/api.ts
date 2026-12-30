@@ -150,7 +150,8 @@ export interface Transcript {
   words: Word[];
   segments: { s: number; e: number; w0: number; w1: number; edited?: boolean }[];
   sources?: Source[];
-  engine?: "whisper" | "tashkeel";
+  engine?: "whisper" | "tashkeel" | "tinyasr";  // tinyasr: accurate Arabic without a GPU, no harakat
+  upgradable?: boolean;  // tinyasr's, and this computer has a GPU now
   proofread?: { model: string | null; changed: number; skipped?: number };
   retimed?: boolean;  // garbled stretches heard again for their word times  // set once Gemini has proofread it (skipped: parts it didn't answer)
   holes?: [number, number][];  // detected speech with no words (Whisper skipped it); seconds

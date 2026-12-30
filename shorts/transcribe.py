@@ -288,8 +288,8 @@ def fill_holes(video: Path, model: str = "large-v3", device: str | None = None,
     new = _read_holes(_model(model, device), audio, gaps, data.get("language"))
     if on_progress:
         on_progress(0.6)
-    if new and data.get("engine") == "tashkeel" and device == "cuda":
-        new = _tashkeel_pieces(new, audio)
+    if new and data.get("engine") in ("tashkeel", "tinyasr"):
+        new = _tashkeel_pieces(new, audio, gpu=device == "cuda" and data["engine"] == "tashkeel")
     # what's left of a hole after this had no words to find (music, a cough, the audience): don't offer it again
     data["holes_tried"] = (data.get("holes_tried") or []) + [list(g) for g in gaps]
     if not new:
@@ -358,14 +358,14 @@ def remap_translations(video: Path, data: dict, where: list[int]) -> None:
         tr.translation_path(video, lang).write_text(json.dumps(t, ensure_ascii=False), encoding="utf-8")
 
 
-def _tashkeel_pieces(new: list[list[dict]], audio) -> list[list[dict]]:
+def _tashkeel_pieces(new: list[list[dict]], audio, gpu: bool = True) -> list[list[dict]]:
     """The tashkeel reader over just the new sentences, each read on its own
     (as it re-reads sentences its first pass got wrong), its models loaded once."""
     from . import tashkeel as tk
 
     release_whisper()
     try:
-        base, tash, other = tk._read([(ws[0]["s"], ws[-1]["e"]) for ws in new], audio)
+        base, tash, other = tk._read([(ws[0]["s"], ws[-1]["e"]) for ws in new], audio, gpu=gpu)
     finally:
         tk.release()
     return [tk._merge(ws, b, t, o) or ws for ws, b, t, o in zip(new, base, tash, other)]
@@ -410,13 +410,15 @@ def transcribe(video: Path, model: str = "large-v3", language: str | None = "ar"
                device: str | None = None, on_progress: Callable[[float], None] | None = None,
                engine: str = "tashkeel", title: str | None = None) -> Path:
     """engine "tashkeel" (Arabic): Whisper for timing, then Cohere-Speech-Tashkeel
-    re-reads every sentence for accurate, diacritised text. "whisper": Whisper only.
+    re-reads every sentence for accurate, diacritised text; without a GPU, tinyasr
+    does, without harakat (saved as engine "tinyasr"). "whisper": Whisper only.
     Quran quotations are then replaced by the exact mushaf text and hadith are
     linked to their source. `title` (the lecture's) helps pick between similar
     words: see sources.apply_vocab."""
     device = device or default_device()
-    tashkeel = engine == "tashkeel" and (language or "ar") == "ar" and device == "cuda"
-    share = 0.55 if tashkeel else 0.95
+    tashkeel = engine == "tashkeel" and (language or "ar") == "ar"
+    gpu = device == "cuda"
+    share = 0.55 if tashkeel and gpu else 0.93 if tashkeel else 0.95
     # when other programs fill the GPU, retry in 8-bit: about half the memory, nearly the same text
     retry = [None, _cuda_compute(small=True)] if device == "cuda" else [None]
     if device == "cuda" and retry[1] == _cuda_compute():
@@ -448,8 +450,15 @@ def transcribe(video: Path, model: str = "large-v3", language: str | None = "ar"
         release_whisper()  # both models don't need to share the GPU
         try:
             words2, segs2, improved = tk.rewrite(words, segs, audio,
-                                                 lambda f: on_progress and on_progress(share + (0.95 - share) * f))
-            data.update(words=words2, segments=segs2, engine="tashkeel", improved=improved, untimed_settled=True)
+                                                 lambda f: on_progress and on_progress(share + (0.95 - share) * f),
+                                                 gpu=gpu)
+            if gpu or improved:  # without either, Whisper's words are all there is
+                data.update(words=words2, segments=segs2, engine="tashkeel" if gpu else "tinyasr",
+                            improved=improved, untimed_settled=True)
+        except Exception as e:
+            if gpu:
+                raise
+            print(f"tinyasr couldn't read it ({e}): keeping Whisper's words", flush=True)
         finally:
             tk.release()
     from .sources import annotate

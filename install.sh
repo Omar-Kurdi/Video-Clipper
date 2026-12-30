@@ -61,7 +61,7 @@ if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   fi
   .venv/bin/python -m pip install --quiet -r requirements.txt -r requirements-gpu.txt
 else
-  echo "    No NVIDIA GPU found: installing the CPU packages (transcription is slower; Arabic uses Whisper only)"
+  echo "    No NVIDIA GPU found: installing the CPU packages (transcription is slower, and Arabic has no harakat)"
   # PyPI's torch bundles ~3 GB of CUDA libraries; the CPU build skips them
   .venv/bin/python -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
   .venv/bin/python -m pip install --quiet -r requirements.txt

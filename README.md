@@ -26,12 +26,15 @@ CPU build of PyTorch instead.
 
 Without a GPU everything still works, only slower: Whisper transcribes on
 the CPU (about a third of the video's length on a 16-thread CPU, so an hour
-takes ~20 minutes; fewer cores take longer) and translation is much slower than on a GPU. Arabic is transcribed by
-Whisper alone, without the Cohere re-read and the doubtful-word marks, which
-need the GPU.
+takes ~20 minutes; fewer cores take longer) and translation is much slower than on a GPU. The two Cohere
+models need the GPU, so Arabic gets its words from tinyasr instead: more
+mistakes than with a GPU (9% of the words against 8% on a 41-minute lecture;
+Whisper alone 16%), no harakat, and more words marked doubtful that are right.
+tinyasr's program comes ready-made for 64-bit x86 Linux; on other computers
+Arabic without a GPU is Whisper alone.
 
 Models download on first use: about 11 GB for transcription (Whisper 2.9 GB,
-the two Cohere models about 4 GB each, NVIDIA's checker 0.4 GB) and about 8 GB
+the two Cohere models about 4 GB each, tinyasr 30 MB) and about 8 GB
 more if you use translation. Only one runs on the GPU at a time (peak about
 5 GB). See [Credits](#credits) for every model.
 
@@ -111,8 +114,9 @@ light CPU setting is used, and the render log says which. To run in the foregrou
   [Cohere-Speech-Tashkeel-2B](https://huggingface.co/NAMAA-Space/Cohere-Speech-Tashkeel-2B)
   for the harakat. Audio is prepared exactly as Cohere's reference code does
   (librosa-style downmix and soxr resampling), since the models are sensitive
-  to it. Every word is then checked against the Tashkeel model, Whisper and
-  NVIDIA's FastConformer (aligned word by word): where none of them backs a
+  to it. Every word is then checked against Whisper and
+  [tinyasr](https://github.com/dkaraush/tinyasr), a small recogniser that runs on
+  the CPU (aligned word by word): where neither backs a
   word it gets a red wavy underline, and hovering shows what the others heard
   (amber dotted = changed, e.g. to a word from the lecture's title).
   Captions can show harakat everywhere, only in Quran quotations, or not at
@@ -347,7 +351,7 @@ code: `python tests/test_credits.py` fails when a model or dataset referenced in
 | Speech recognition, word timings | [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) (OpenAI) via [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (`large-v3`) | MIT |
 | Accurate Arabic words | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Apache-2.0 |
 | Harakat (tashkeel) | [NAMAA-Space/Cohere-Speech-Tashkeel-2B](https://huggingface.co/NAMAA-Space/Cohere-Speech-Tashkeel-2B), fine-tuned from [Cohere Transcribe Arabic](https://huggingface.co/CohereLabs/cohere-transcribe-arabic-07-2026) | Apache-2.0 |
-| Second opinion on every word (doubtful-word marks) | [NVIDIA FastConformer Arabic (pcd)](https://huggingface.co/nvidia/stt_ar_fastconformer_hybrid_large_pcd_v1.0), ONNX export [OpenVoiceOS/stt_ar_fastconformer_hybrid_large_pcd_v1.0_onnx](https://huggingface.co/OpenVoiceOS/stt_ar_fastconformer_hybrid_large_pcd_v1.0_onnx), run with [onnx-asr](https://github.com/istupakov/onnx-asr) | CC-BY-4.0 |
+| Second opinion on every word (doubtful-word marks); Arabic words without a GPU | [tinyasr](https://github.com/dkaraush/tinyasr) Arabic, with its copy of Silero VAD (`dkaraush/tinyasr`); its program is built from [tools/tinyasr](tools/tinyasr) | Apache-2.0 (Silero VAD: MIT) |
 | Pause detection | [Silero VAD](https://github.com/snakers4/silero-vad) (bundled with faster-whisper) | MIT |
 | Proofreading doubtful words, suggested moments, post text (optional, online) | Google [Gemini](https://ai.google.dev) API: the newest full Flash model your key can use, then Flash-Lite, then older Flash models (or `GEMINI_MODEL`) | Google's API terms |
 | Translation; moments and post text when Gemini can't answer (optional, local) | [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) ([bartowski GGUF](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF)); on smaller GPUs [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) ([GGUF](https://huggingface.co/bartowski/Qwen_Qwen3.5-9B-GGUF)) or [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) ([GGUF](https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF)); run with [Ollama](https://ollama.com) | Apache-2.0 |

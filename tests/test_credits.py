@@ -8,9 +8,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PATTERNS = [
-    r'(?:MODEL|VOTER|BASE)\s*=\s*"([\w.-]+/[\w.-]+)"',     # Hugging Face model ids
+    r'(?:MODEL|BASE)\s*=\s*"([\w.-]+/[\w.-]+)"',     # Hugging Face model ids
     r"huggingface\.co/(?:api/)?datasets/([\w.-]+/[\w.-]+)",  # datasets
     r"/([\w.-]+\.onnx)\"",                             # downloaded ONNX files
+    r"raw\.githubusercontent\.com/([\w.-]+/tinyasr)/",   # tinyasr
     r'model: str = "([\w.-]+)"',                       # Whisper size
 ]
 
